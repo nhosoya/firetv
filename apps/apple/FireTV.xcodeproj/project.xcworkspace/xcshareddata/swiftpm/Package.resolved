@@ -1,0 +1,31 @@
+{
+  "pins": [
+    {
+      "identity": "bigint",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/attaswift/BigInt.git",
+      "state": {
+        "revision": "e07e00fa1fd435143a2dcf8b7eec9a7710b2fdfe",
+        "version": "5.7.0"
+      }
+    },
+    {
+      "identity": "swift-asn1",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/apple/swift-asn1.git",
+      "state": {
+        "revision": "a9a5efd40eaf558a2bcd48d64b1d1646be686008",
+        "version": "1.7.1"
+      }
+    },
+    {
+      "identity": "swiftadb",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/akshaynexus/SwiftADB.git",
+      "state": {
+        "revision": "1044bec57ee3aef4b7c556fce2e76b24257769e5"
+      }
+    }
+  ],
+  "version": 2
+}

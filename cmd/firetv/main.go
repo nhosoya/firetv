@@ -10,7 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nhosoya/firetv-cli/internal/firetv"
+	"github.com/nhosoya/firetv/internal/adbexec"
+	"github.com/nhosoya/firetv/internal/firetv"
 )
 
 const usage = `Usage: firetv [options] COMMAND [ARG] [options]
@@ -119,7 +120,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 			err = errors.New("Set FIRETV_TARGET or --target to the TV IPv4:port")
 		default:
 			var client *firetv.Client
-			client, err = firetv.New(*target, adb, duration(*timeout))
+			run, runErr := adbexec.New(*target, adb, duration(*timeout))
+			err = runErr
+			if err == nil {
+				client = firetv.NewWithRunner(*target, run)
+			}
 			if err == nil && *timings {
 				client.Measure(out)
 			}

@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestUI(t *testing.T) {
@@ -48,11 +47,6 @@ func TestStatus(t *testing.T) {
 }
 
 func TestScope(t *testing.T) {
-	for _, s := range []string{"", "8.8.8.8:5555", "127.0.0.1:1", "10.0.0.1:0", "172.32.0.1:5", "localhost:5555", "10.0.0.1:65536"} {
-		if _, err := New(s, "fake", time.Second); err == nil {
-			t.Fatal(s)
-		}
-	}
 	c := Client{runContext: func(context.Context, ...string) ([]byte, error) { t.Fatal("unexpected adb"); return nil, nil }}
 	for _, args := range [][]string{{"volume", "-1"}, {"volume", "01"}, {"volume", "4;id"}, {"volume", "999999999999"}, {"power", ""}, {"power", "reboot"}, {"delete"}, {"record"}, {"settings"}, {"channel", "13"}, {"hdmi", "5"}, {"launch", "other"}, {"search", " "}, {"select", "extra"}, {"search"}} {
 		if err := c.Execute(args[0], args[1:], "none", 0, Result{}); err == nil {

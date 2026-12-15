@@ -1,6 +1,8 @@
-# firetv-cli
+# firetv
 
-[English](README.md) · [CI](https://github.com/nhosoya/firetv-cli/actions/workflows/ci.yml)
+同じGoコアを使う [Apple向け検証アプリ](apps/apple/README.md) を同梱しています。CLI単体の開発にはXcodeは不要です。
+
+[English](README.md) · [CI](https://github.com/nhosoya/firetv/actions/workflows/ci.yml)
 
 ターミナルからAndroid Debug Bridge（ADB）経由でFire TVを操作するCLIです。前面アプリの確認、リモコン操作、複数の操作と結果の確認をまとめて実行できます。結果はJSONで返すので、シェルスクリプトやAIエージェントからも使えます。
 
@@ -19,7 +21,7 @@ brew install --cask android-platform-tools
 [必要なバージョンのGo](go.mod)を用意し、次のコマンドでCLIをインストールまたは更新します。
 
 ```sh
-go install github.com/nhosoya/firetv-cli/cmd/firetv@latest
+go install github.com/nhosoya/firetv/cmd/firetv@latest
 ```
 
 Goのバイナリのインストール先をPATHに追加し、`firetv --help` で確認します。
@@ -124,8 +126,8 @@ VIERAの録画一覧が表示されるまで待ち、リストのフォーカス
 ## 開発手順
 
 ```sh
-git clone https://github.com/nhosoya/firetv-cli.git
-cd firetv-cli
+git clone https://github.com/nhosoya/firetv.git
+cd firetv
 go build -o bin/firetv ./cmd/firetv
 ./bin/firetv --help
 ```
