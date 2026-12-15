@@ -63,3 +63,7 @@ TV-55Z95A、Apple Silicon Mac、ADB接続済み、放送アプリが前面の状
 ## Phase 5 の実機検証
 
 放送アプリの assert-app に成功後、録画一覧を起動し、wait-app、wait-focus-id、assert-focus-id、assert-text を確認した。録画一覧のリストに対応するIDは `rec_list_focus`。存在しないIDを指定した assert-focus-id は不一致となり、次の app は実行されなかった。録画の選択・再生や削除は行っていない。放送アプリへの復帰後も wait-app と assert-app に成功した。文字列によるフォーカス判定と再試行・期限切れはモックで検証した。
+
+### YouTubeの条件判定
+
+YouTubeを直接起動し、`wait-app:youtube` に成功した。UI Automatorでは16要素、ラベル0件で、フォーカス要素の文字列とIDも空だった。`wait-text:キッズ` は15秒でタイムアウトし、後続のフォーカス判定には進まなかった。決定キーは送信していない。画面上に該当の文字列があったかは未確認。過去のプロフィール選択成功と、UIの文字列を条件にした操作の可否は区別する。

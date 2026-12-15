@@ -84,10 +84,10 @@ firetv sequence right:2 left --interval 0.3 --after ui
 `wait-*` は一致するまで待ち、`assert-*` は1回だけ確認して不一致なら停止します。アプリの別名（app）、画面の文字列（text）、フォーカス中の文字列（focus）やID（focus-id）を指定できます。`--timeout` はADBの実行時間を含む各条件の期限です。
 
 ```sh
-firetv sequence wait-app:youtube wait-text:キッズ assert-focus:キッズ select --dry-run
+firetv sequence launch:recordings wait-app:recordings wait-text:録画一覧 assert-focus-id:rec_list_focus --dry-run
 ```
 
-これはフォーカス中の文字列が「キッズ」と完全一致した場合だけ決定する手順のプレビューです。実際の画面に合わせて文字列を変えてください。判定結果と観測回数は steps の matched と attempts で確認できます。判定とキー送信の間にも画面が変わる可能性があります。[条件の詳細](docs/commands.md#条件付き待機と操作)
+VIERAの録画一覧が表示されるまで待ち、リストのフォーカスIDを確認する例です。判定結果と観測回数は steps の matched と attempts で確認できます。条件には `firetv ui` で取得できる文字列を使ってください。YouTubeの検証時はラベルが取得できず、文字列の待機がタイムアウトしました。[条件の詳細](docs/commands.md#条件付き待機と操作)
 
 ## 自動化するときの注意
 

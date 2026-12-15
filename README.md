@@ -84,10 +84,10 @@ Use a space for a single command's argument and a colon inside a sequence. `wait
 `wait-*` polls until a match. `assert-*` checks once and stops the sequence on a mismatch. Both support app aliases (`app`), UI labels (`text`), focused labels (`focus`) and focused resource IDs (`focus-id`). Labels match exactly. Use `--timeout` to bound each condition, including ADB time.
 
 ```sh
-firetv sequence wait-app:youtube wait-text:Kids assert-focus:Kids select --dry-run
+firetv sequence launch:recordings wait-app:recordings wait-text:録画一覧 assert-focus-id:rec_list_focus --dry-run
 ```
 
-This previews a sequence that only sends Select if the focused label is exactly `Kids`. Replace it with the actual label on your screen. Check `steps` for `matched`, `attempts` and the last observation. The screen can still change between a check and the next key press.
+This VIERA example waits for the recording list label and checks its focus ID. Check `steps` for `matched`, `attempts` and the last observation. Use labels reported by `firetv ui`. During testing, YouTube exposed no labels, so text conditions timed out.
 
 ## Automate safely
 
