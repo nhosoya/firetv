@@ -5,7 +5,7 @@
 ADB欄の数字は `adb -s <target> shell input keyevent <数字>` の末尾。キーの意味は[Android KeyEvent](https://developer.android.com/reference/android/view/KeyEvent)に基づく候補。物理ボタンの存在はFire OSでのADB動作を保証しない。表の順に試す手順ではない。
 
 - **実機確認済み** は実機で効果まで分かった操作。Go版の確認範囲は[検証メモ](devices.md)を参照。
-- **コマンド送信のみ確認済み** は実機に送信した記録があり、効果が不明な操作。現在この区分に確定できるものはない。
+- **コマンド送信のみ確認済み** は実機に送信した記録があり、効果が不明な操作。
 - **未検証** は該当操作を実機で確認できていないもの。
 - **非対応** は現行CLIから実行できない機能を示す。テレビ側の機能の有無とは別。
 - **メーカー固有** はPanasonicのパッケージや物理ボタンに依存するもの。Android共通キーでも放送には対応チューナーが必要。
@@ -22,7 +22,7 @@ ADB欄の数字は `adb -s <target> shell input keyevent <数字>` の末尾。�
 | 6 | チャンネル上下 | `channel_up` / `channel_down` | 166 / 167 | 未検証 |
 | 7 | 青 / 赤 / 緑 / 黄 | `blue` / `red` / `green` / `yellow` | 186 / 183 / 184 / 185 | 未検証。画面によっては削除などに割り当てられる |
 | 8 | d データ | `data` | 230 | 未検証 |
-| 9 | 番組表 | `guide` | 172 | 未検証。内容取得も未解決 |
+| 9 | 番組表 | `guide` | 172 | コマンド送信のみ確認済み。表示は未確認、内容取得は未解決 |
 | 10・12 | 音声認識、マイク、ランプ | — | — | 非対応。音声の取り込みは行わない |
 | 11 | 戻る | `back` | 4 | 未検証 |
 | 13 | マイビエラ | — | — | メーカー固有・非対応 |
@@ -31,9 +31,9 @@ ADB欄の数字は `adb -s <target> shell input keyevent <数字>` の末尾。�
 | 16 | 音量上下 | `volume_up` / `volume_down` | 24 / 25 | 未検証 |
 | 17 | クイック設定 | — | — | メーカー固有・非対応。Android設定画面とは区別 |
 | 18 | 画面表示 | `info` | 165 | 未検証 |
-| 19 | 録画一覧 | `launch recordings` | `am start -n com.panasonic.dtv.recordinglist/.RecordingListActivity` | メーカー固有。UI読取は実機確認済み。直接起動は未検証 |
+| 19 | 録画一覧 | `launch recordings` | `am start -n com.panasonic.dtv.recordinglist/.RecordingListActivity` | メーカー固有。直接起動とUI読取を実機確認済み |
 | 20 | 上 / 下 / 左 / 右 / 決定 | `up` / `down` / `left` / `right` / `select` | 19 / 20 / 21 / 22 / 23 | 個別キーの効果は未検証 |
-| 21・22 | サブメニュー / ホーム | `menu` / `home` | 82 / 3 | 未検証 |
+| 21・22 | サブメニュー / ホーム | `menu` / `home` | 82 / 3 | メニューは未検証。ホームは実機確認済み |
 | 23 | 早戻し / 早送り | `rewind` / `fast_forward` | 89 / 90 | 未検証 |
 | 23 | 前後スキップ | `previous` / `next` | 88 / 87 | 未検証。前後の項目への移動候補 |
 | 23 | 再生・一時停止 / 停止 | `play_pause` / `stop` | 85 / 86 | 未検証 |
@@ -45,13 +45,13 @@ ADB欄の数字は `adb -s <target> shell input keyevent <数字>` の末尾。�
 
 | Go CLI | ADB候補 | 状況 |
 |---|---|---|
-| `power` / `power on` / `power off` | `dumpsys power` の mWakefulness / 224 / 223 | Go版で実機確認済み。ADBが切れた端末の起動は保証できない |
+| `power` / `power on` / `power off` | `dumpsys power` の mWakefulness / 224 / 223 | Go版で同一操作の繰り返しを含め実機確認済み。ADBが切れた端末の起動は保証できない |
 | `volume` / `volume N` | `cmd media_session volume --stream 3 --get` / `--set N --get` | Go版で絶対指定・読取を実機確認済み。応答が空なら dumpsys audio で確認 |
 | `hdmi 1` 〜 `hdmi 4` | 243〜246 | 未検証 |
 | `play` / `pause` | 126 / 127 | 未検証 |
 | `skip_backward` / `skip_forward` | 273 / 272 | 未検証。秒数はアプリ依存 |
 | `captions` | 175 | 未検証。字幕切換 |
-| `launch live` | `am start -n com.panasonic.dtv.livetv/.MainActivity` | メーカー固有・未検証 |
+| `launch live` | `am start -n com.panasonic.dtv.livetv/.MainActivity` | メーカー固有・ホームからの起動を実機確認済み |
 
 アプリ別名はNetflixが `com.netflix.ninja/.MainActivity`、YouTubeが `com.amazon.firetv.youtube/dev.cobalt.app.MainActivity`。任意のパッケージやコンポーネントを引数に取らない。
 
