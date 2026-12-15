@@ -18,7 +18,12 @@ type Result map[string]any
 
 var keys = map[string]int{
 	"home": 3, "back": 4, "up": 19, "down": 20, "left": 21, "right": 22, "select": 23,
-	"play": 126, "pause": 127, "tv": 170, "guide": 172, "channel_up": 166, "channel_down": 167,
+	"tv": 170, "guide": 172, "channel_up": 166, "channel_down": 167,
+	"terrestrial": 236, "bs": 238, "cs": 239, "input": 178, "data": 230,
+	"menu": 82, "info": 165, "captions": 175, "audio_track": 222,
+	"blue": 186, "red": 183, "green": 184, "yellow": 185,
+	"play": 126, "pause": 127, "play_pause": 85, "stop": 86, "rewind": 89, "fast_forward": 90,
+	"previous": 88, "next": 87, "skip_backward": 273, "skip_forward": 272,
 }
 
 var apps = map[string]string{
@@ -35,7 +40,7 @@ func aliases() map[string]string {
 func Known(cmd string) bool {
 	_, ok := keys[cmd]
 	switch cmd {
-	case "connect", "apps", "status", "ui", "screenshot", "inspect", "launch", "search", "channel":
+	case "connect", "apps", "status", "ui", "screenshot", "inspect", "launch", "search", "channel", "hdmi":
 		return true
 	}
 	return ok
@@ -54,9 +59,13 @@ func action(cmd, arg string) (string, error) {
 		return fmt.Sprintf("input keyevent %d", code), nil
 	}
 	switch cmd {
-	case "channel":
-		if len(arg) == 1 && arg[0] >= '1' && arg[0] <= '9' {
-			return fmt.Sprintf("input keyevent %d", 7+arg[0]-'0'), nil
+	case "channel", "hdmi":
+		codes := map[string]int{"1": 8, "2": 9, "3": 10, "4": 11, "5": 12, "6": 13, "7": 14, "8": 15, "9": 16, "10": 7, "11": 227, "12": 228}
+		if cmd == "hdmi" {
+			codes = map[string]int{"1": 243, "2": 244, "3": 245, "4": 246}
+		}
+		if code, ok := codes[arg]; ok {
+			return fmt.Sprintf("input keyevent %d", code), nil
 		}
 	case "launch":
 		if app, ok := aliases()[arg]; ok {
@@ -145,7 +154,7 @@ func (c *Client) Execute(cmd string, args []string, after string, wait time.Dura
 	if !Known(cmd) || !Level(after) || wait < 0 || wait > 30*time.Second {
 		return errors.New("invalid options")
 	}
-	needsArg := cmd == "channel" || cmd == "launch" || cmd == "search"
+	needsArg := cmd == "hdmi" || cmd == "channel" || cmd == "launch" || cmd == "search"
 	var arg string
 	if needsArg && len(args) == 1 {
 		arg = args[0]

@@ -53,7 +53,7 @@ func TestScope(t *testing.T) {
 		}
 	}
 	c := Client{run: func(...string) ([]byte, error) { t.Fatal("unexpected adb"); return nil, nil }}
-	for _, args := range [][]string{{"volume"}, {"delete"}, {"record"}, {"settings"}, {"channel", "10"}, {"launch", "other"}, {"search", " "}, {"select", "extra"}, {"search"}} {
+	for _, args := range [][]string{{"volume"}, {"delete"}, {"record"}, {"settings"}, {"channel", "13"}, {"hdmi", "5"}, {"launch", "other"}, {"search", " "}, {"select", "extra"}, {"search"}} {
 		if err := c.Execute(args[0], args[1:], "none", 0, Result{}); err == nil {
 			t.Fatal(args)
 		}

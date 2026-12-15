@@ -1,6 +1,6 @@
 # コマンドリファレンス
 
-Go版の例。Python版は実行ファイルを `./firetv` に読み替える。以下は独立した使用例。上から順に実行する必要はない。
+Go版の例。Python版（`./firetv`）はPhase 1のコマンドのみ。以下は独立した使用例。上から順に実行する必要はない。
 
 ```sh
 ./bin/firetv status
@@ -23,7 +23,14 @@ Go版の例。Python版は実行ファイルを `./firetv` に読み替える。
 | home / back / up / down / left / right / select | ホーム、戻る、十字キー、決定 |
 | play / pause | 再生・一時停止の個別キー。アプリにより非対応 |
 | tv / guide | テレビキー170、番組表キー172。後者は表示未確認 |
-| channel 1〜9 / channel_up / channel_down | 数字キーまたは選局キー。放送アプリで使用。実測は数字1、2、6 |
+| channel 1〜12 / channel_up / channel_down | 数字キーまたは選局キー。放送アプリで使用。実測は数字1、2、6 |
+| terrestrial / bs / cs | 地上デジタル・BS・CS。4K専用キーは未特定 |
+| input / hdmi 1〜4 | 入力切換メニュー・HDMI直接指定 |
+| menu / info / data | メニュー・情報表示・データ放送 |
+| captions / audio_track | 字幕・音声トラック切換 |
+| blue / red / green / yellow | 画面に応じたカラーキー。操作先を確認する |
+| play_pause / stop / rewind / fast_forward | 再生一時停止切換・停止・早戻し・早送り |
+| previous / next / skip_backward / skip_forward | 前後の項目・時間スキップ。秒数はアプリ依存 |
 | launch youtube / netflix / recordings / live | 指定した別名のアプリのみ起動 |
 | search '検索語' | YouTube検索URIの試行。プロフィール選択以降は未検証 |
 

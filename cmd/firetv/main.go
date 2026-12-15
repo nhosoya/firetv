@@ -17,7 +17,9 @@ import (
 const usage = `Usage: firetv [options] COMMAND [ARG] [options]
   connect | status | apps | ui | screenshot | inspect
   home | back | up | down | left | right | select | play | pause
-  tv | guide | channel 1..9 | channel_up | channel_down
+  play_pause | stop | rewind | fast_forward | previous | next | skip_backward | skip_forward
+  tv | terrestrial | bs | cs | guide | channel 1..12 | channel_up | channel_down
+  input | hdmi 1..4 | menu | info | data | captions | audio_track | blue | red | green | yellow
   launch youtube|netflix|recordings|live | search QUERY
   --target IPv4:port (FIRETV_TARGET)    --json (default)
   --after none|status|ui|screenshot|inspect (default status)
