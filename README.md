@@ -8,23 +8,26 @@ The CLI is a single Go binary that calls `adb`. It requires no companion app on 
 
 ## Install
 
-With Git and [Go](go.mod) installed, build from source on macOS or Linux.
+**You need `adb` on your computer to control the TV or read its state.** `go install` does not install `adb`. You can use `firetv --help` and preview sequences with `--dry-run` without it.
+
+Run `adb version` to check whether it's installed. If the command is missing, install [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools). On macOS with Homebrew, run the following command.
 
 ```sh
-git clone https://github.com/nhosoya/firetv-cli.git
-cd firetv-cli
-go build -o bin/firetv ./cmd/firetv
-export PATH="$PWD/bin:$PATH"
-firetv --help
+brew install --cask android-platform-tools
 ```
 
-The PATH change lasts for this shell. For a persistent install, run `go install ./cmd/firetv` and add your Go binary directory to PATH. If you use mise, see [Development](#development).
+With [Go](go.mod) installed, run this command to install or update the CLI.
+
+```sh
+go install github.com/nhosoya/firetv-cli/cmd/firetv@latest
+```
+
+Add your Go binary directory to PATH and run `firetv --help` to check the installation.
 
 ## Connect to your TV
 
-1. Install [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools). On macOS with Homebrew, run `brew install --cask android-platform-tools`.
-2. Enable ADB debugging on a Fire TV you own. Connect the computer and TV to the same trusted network.
-3. Replace the placeholder below with the TV's private IPv4 address and ADB port. Approve the computer on the TV if prompted, then rerun `firetv connect`.
+1. Enable ADB debugging on a Fire TV you own. Connect the computer and TV to the same trusted network.
+2. Replace the placeholder below with the TV's private IPv4 address and ADB port. Approve the computer on the TV if prompted, then rerun `firetv connect`.
 
 ```sh
 export FIRETV_TARGET='<TV_IP>:5555'
@@ -84,6 +87,13 @@ Use a space for a single command's argument and a colon inside a sequence. `wait
 - Keep target addresses, viewing data and screenshots private. Delete temporary images when finished.
 
 ## Development
+
+```sh
+git clone https://github.com/nhosoya/firetv-cli.git
+cd firetv-cli
+go build -o bin/firetv ./cmd/firetv
+./bin/firetv --help
+```
 
 [Go modules](go.mod), mise and CI share the Go version declared in `go.mod`. From the repository root, review [mise.toml](mise.toml) before trusting it.
 

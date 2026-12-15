@@ -8,23 +8,26 @@ Goの単一バイナリから外部の `adb` を呼び出します。テレビ�
 
 ## インストール
 
-macOSまたはLinuxでGitと[必要なバージョンのGo](go.mod)を用意し、ソースからビルドします。
+**テレビの操作や状態取得には、PCに別途 `adb` が必要です。** `go install` では `adb` はインストールされません。`firetv --help` と `sequence` の `--dry-run` は `adb` なしでも使えます。
+
+`adb version` で導入済みか確認できます。コマンドが見つからない場合は [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) をインストールしてください。macOSでHomebrewを使う場合は次のコマンドを実行します。
 
 ```sh
-git clone https://github.com/nhosoya/firetv-cli.git
-cd firetv-cli
-go build -o bin/firetv ./cmd/firetv
-export PATH="$PWD/bin:$PATH"
-firetv --help
+brew install --cask android-platform-tools
 ```
 
-このPATH設定は現在のシェルで有効です。常用する場合は `go install ./cmd/firetv` を実行し、Goのバイナリのインストール先をPATHに追加してください。miseを使う場合は[開発手順](#開発手順)を参照してください。
+[必要なバージョンのGo](go.mod)を用意し、次のコマンドでCLIをインストールまたは更新します。
+
+```sh
+go install github.com/nhosoya/firetv-cli/cmd/firetv@latest
+```
+
+Goのバイナリのインストール先をPATHに追加し、`firetv --help` で確認します。
 
 ## テレビに接続する
 
-1. [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) をインストールします。macOSでHomebrewを使う場合は `brew install --cask android-platform-tools` を実行します。
-2. 所有するFire TVでADBデバッグを有効にし、PCとテレビを同じ信頼できるネットワークに接続します。
-3. 下の例をテレビのプライベートIPv4アドレスとADBポートに置き換えます。テレビに接続許可の確認が表示されたらPCを承認し、もう一度 `firetv connect` を実行してください。
+1. 所有するFire TVでADBデバッグを有効にし、PCとテレビを同じ信頼できるネットワークに接続します。
+2. 下の例をテレビのプライベートIPv4アドレスとADBポートに置き換えます。テレビに接続許可の確認が表示されたらPCを承認し、もう一度 `firetv connect` を実行してください。
 
 ```sh
 export FIRETV_TARGET='<TV_IP>:5555'
@@ -84,6 +87,13 @@ firetv sequence right:2 left --interval 0.3 --after ui
 - 接続先や視聴内容、画像を公開せず、不要な一時画像は削除してください。
 
 ## 開発手順
+
+```sh
+git clone https://github.com/nhosoya/firetv-cli.git
+cd firetv-cli
+go build -o bin/firetv ./cmd/firetv
+./bin/firetv --help
+```
 
 miseとCIは [go.mod](go.mod) の `go` 行からバージョンを読み取ります。リポジトリの直下で [mise.toml](mise.toml) を確認してから実行してください。
 
