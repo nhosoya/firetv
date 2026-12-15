@@ -1,59 +1,94 @@
 # firetv-cli
 
-PCからADB経由でFire TVを操作し、画面や再生状態をJSONで取得するCLI。Goの標準ライブラリのみでビルドでき、実行時には外部の `adb` を使用する。テレビ側へのアプリ追加や常駐サービスは不要。
+[日本語で読む](README.ja.md) · [CI](https://github.com/nhosoya/firetv-cli/actions/workflows/ci.yml)
 
-## ビルド
+Control a Fire TV from your terminal over Android Debug Bridge (ADB). Check which app is open, send remote keys, or run a sequence and inspect the result. Commands return JSON for shell scripts and AI agents.
+
+The CLI is a single Go binary that calls `adb`. It requires no companion app on the TV. Hardware testing has focused on the Panasonic VIERA TV-55Z95A with Fire OS 8. Other devices may handle keys, app launches, or screenshots differently.
+
+## Install
+
+With Git and [Go](go.mod) installed, build from source on macOS or Linux.
 
 ```sh
-mise trust  # 初回のみ。mise.toml の内容を確認してから実行
+git clone https://github.com/nhosoya/firetv-cli.git
+cd firetv-cli
+go build -o bin/firetv ./cmd/firetv
+export PATH="$PWD/bin:$PATH"
+firetv --help
+```
+
+The PATH change lasts for this shell. For a persistent install, run `go install ./cmd/firetv` and add your Go binary directory to PATH. If you use mise, see [Development](#development).
+
+## Preview a sequence offline
+
+```sh
+firetv sequence home right:3 --after focus --dry-run
+```
+
+This validates the entire sequence and prints four planned steps, Home followed by three Right presses. It works without ADB or a target. Remove `--dry-run` only when you intend to control the TV.
+
+## Connect to your TV
+
+1. Install [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools). On macOS with Homebrew, run `brew install --cask android-platform-tools`.
+2. Enable ADB debugging on a Fire TV you own. Connect the computer and TV to the same trusted network.
+3. Replace the placeholder below with the TV's private IPv4 address and ADB port. Approve the computer on the TV if prompted, then rerun `firetv connect`.
+
+```sh
+export FIRETV_TARGET='<TV_IP>:5555'
+firetv connect
+firetv app
+```
+
+The CLI checks the connection before each command and never scans the network. Use `--target` to override the target for one invocation. Set `FIRETV_ADB` to an executable path to override the default lookup in `/opt/homebrew/bin/adb` and PATH.
+
+## Choose what to read
+
+| Command | Result |
+|---|---|
+| `firetv app` | Foreground package and activity. Use this for quick checks. |
+| `firetv apps` | Installed packages and supported launch aliases |
+| `firetv media` | Active media sessions. A video title may appear in `description`. |
+| `firetv status` | Foreground app and its media sessions |
+| `firetv overview` | Status plus power, volume and the app alias when known |
+| `firetv focus` / `firetv ui` | Focused element or visible UI labels and selection |
+| `firetv screenshot` / `firetv inspect` | Temporary PNG path and status. Inspect also collects UI data. |
+
+UI and image capture can take several seconds. Use `--timings` to see the cost of individual ADB calls. For example, with [jq](https://jqlang.org/) installed, try `firetv overview --timings | jq '{power, package, volume, elapsed_ms}'`.
+
+**Panasonic VIERA** supports additional observations. `firetv broadcast` reads a transient program banner and may return `null`. `firetv ui` can read visible recording rows. Live TV and recordings may return empty screenshots. In that case, check `ui` and `image_error` in the inspect result.
+
+## Send commands
+
+The following examples change the TV screen. Run them individually when the TV is available.
+
+```sh
+firetv home --after app
+firetv launch youtube --wait 2 --after status
+firetv sequence launch:youtube wait-app:youtube wait:1 --after focus
+firetv sequence right:2 left --interval 0.3 --after ui
+```
+
+Use a space for a single command's argument and a colon inside a sequence. `wait-app` checks the foreground package. It cannot tell when the app has finished loading. Use `--after none` to skip the final observation.
+
+## Automate safely
+
+- Read JSON from stdout. Exit code `0` means success, `1` means execution or observation failed, and `2` means invalid syntax. Syntax errors go to stderr.
+- Check `delivery` separately from `ok`. A key can be sent even if the following observation fails. On timeout or `unknown` delivery, read the current state before deciding whether to retry.
+- Sequences stop at the first error. Earlier actions remain in effect. Read `steps` and either `final` or the one-based `final_step` reference. End a sequence before a decision that depends on what is selected.
+- Keep target addresses, viewing data and screenshots private. Delete temporary images when finished.
+
+## Development
+
+[Go modules](go.mod), mise and CI share the Go version declared in `go.mod`. From the repository root, review [mise.toml](mise.toml) before trusting it.
+
+```sh
+mise trust
 mise install
 mise exec -- go build -o bin/firetv ./cmd/firetv
-./bin/firetv --help
 ```
 
-`go.mod` の最低対応バージョンを満たすGoを導入済みなら `go build -o bin/firetv ./cmd/firetv` だけでよい。実行ファイルをPATHに入れる場合は `go install ./cmd/firetv` も利用できる。
-
-## 複数操作を確認する
-
-```sh
-./bin/firetv sequence power:on tv channel:5 volume:3 --dry-run
-```
-
-接続なしで手順を検証し、JSONで表示する。実行時は対象と操作内容を確認してから `--dry-run` を外す。[繰り返し、待機、途中・最終状態の取得](docs/commands.md#sequence)も指定できる。
-
-## 接続
-
-所有するテレビでADBデバッグとPCからの接続を許可しておく。Macでadbがなければ `brew install --cask android-platform-tools` で導入できる。adbの実行ファイルは `FIRETV_ADB`、`/opt/homebrew/bin/adb`、PATH上の `adb` の順で参照する。
-
-`FIRETV_TARGET` に対象のプライベートIPv4とポートを指定する。既定の接続先やLAN探索はない。以下はプレースホルダーを置き換え、テレビを利用できるときだけ実行する。
-
-```sh
-export FIRETV_TARGET='<TVのIPv4>:5555'
-./bin/firetv status
-```
-
-操作前に対象と画面を確認する。JSONには接続先や視聴内容が含まれるため、実機の出力や画像を公開しない。操作がタイムアウトしたら再送せず状態を確認する。
-
-- [コマンド、JSON、終了コード](docs/commands.md)
-- [TV-55Z95A 付属リモコンとADBの対応表](docs/remote.md)
-- [実機での確認状況と機種依存性](docs/devices.md)
-- [移行方針、sequence設計、ロードマップ](docs/roadmap.md)
-- [開発・実機操作のルール](AGENTS.md)
-
-## 状態取得の使い分け
-
-```sh
-./bin/firetv app --timings
-./bin/firetv media
-./bin/firetv overview
-./bin/firetv sequence app media --after none --timings
-```
-
-前面だけなら `app`、電源・音量・前面・再生状態なら `overview` を使う。UIや放送バナーが必要なら `ui`、画像も必要なら `inspect`。[実機の計測結果](docs/devices.md)も参照。
-
-## オフラインテスト
-
-リポジトリ直下で実行する。実機、adb、接続先設定は不要。
+With Go on PATH, run the offline checks. Tests use a fake ADB and synthetic fixtures.
 
 ```sh
 gofmt -l .
@@ -62,22 +97,10 @@ go vet ./...
 go test ./...
 ```
 
-`go test ./...` は偽のadbを使い、CLIのJSON、終了コード、ADB引数と呼び出し順序も検証する。
+Keep argument parsing and output in `cmd/firetv`, device operations in `internal/firetv`, and VIERA-specific parsing in `panasonic.go`. Update tests and documentation when changing commands.
 
-## CI
+[CI](.github/workflows/ci.yml) tests Linux and macOS, builds the CLI and checks its dry-run JSON. Linux also runs `go test -race -cover ./...`. [Dependabot](.github/dependabot.yml) checks Go modules and GitHub Actions weekly. When changing an action, run [gh actions-lock](https://github.com/github/gh-actions-lock) and `gh actions-lock --verify`, then commit the workflow and lockfile together.
 
-[GitHub Actions](https://github.com/nhosoya/firetv-cli/actions/workflows/ci.yml) は main へのpush、プルリクエスト、手動実行で動く。miseとCIはどちらも `go.mod` の `go` 行からGoのバージョンを読み取る。パッチ番号まで指定し、更新時は最低対応バージョンも変わる点に注意する。LinuxとmacOSで静的解析・テスト・ビルドを行い、ビルドしたCLIのヘルプと `sequence --dry-run` のJSONも確認する。
+### Additional documentation in Japanese
 
-Linuxでは、フォーマットとモジュール定義の差分を検査し、`go test -race -cover ./...` でデータ競合とテストカバレッジを確認する。
-
-Actionsの参照を変更したら、認証済みのGitHub CLIで次を実行する。ワークフローと `.github/workflows/actions.lock` の差分を確認し、まとめてコミットする。
-
-```sh
-gh extension install github/gh-actions-lock  # 初回のみ
-gh actions-lock
-gh actions-lock --verify
-```
-
-## 依存関係の更新
-
-[Dependabot](.github/dependabot.yml) は毎週月曜の日本時間9時にGitHub ActionsとGoモジュールの更新を確認する。Actionsはまとめて1件の更新PRにする。PRでは `actions.lock` も確認し、必要に応じて上の手順で再生成する。Go本体やCIでインストールする `gh-actions-lock` の更新も別途確認する。
+[Command reference](docs/commands.md) · [Remote key mapping](docs/remote.md) · [Device tests and benchmarks](docs/devices.md) · [Roadmap](docs/roadmap.md) · [Agent instructions](AGENTS.md)
