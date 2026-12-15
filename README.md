@@ -5,6 +5,7 @@ PCからADB経由でFire TVを操作し、画面や再生状態をJSONで取得�
 ## ビルド
 
 ```sh
+mise trust  # 初回のみ。mise.toml の内容を確認してから実行
 mise install
 mise exec -- go build -o bin/firetv ./cmd/firetv
 ./bin/firetv --help
@@ -65,7 +66,7 @@ go test ./...
 
 ## CI
 
-[GitHub Actions](https://github.com/nhosoya/firetv-cli/actions/workflows/ci.yml) は main へのpush、プルリクエスト、手動実行で動く。開発用のGoはmiseとCIが共通で読む `.tool-versions` で指定する。LinuxとmacOSの両方で開発環境と同じGoを使って静的解析・テスト・ビルドを行う。各環境でビルドしたCLIのヘルプと `sequence --dry-run` のJSONも確認する。
+[GitHub Actions](https://github.com/nhosoya/firetv-cli/actions/workflows/ci.yml) は main へのpush、プルリクエスト、手動実行で動く。miseとCIはどちらも `go.mod` の `go` 行からGoのバージョンを読み取る。パッチ番号まで指定し、更新時は最低対応バージョンも変わる点に注意する。LinuxとmacOSで静的解析・テスト・ビルドを行い、ビルドしたCLIのヘルプと `sequence --dry-run` のJSONも確認する。
 
 Linuxでは、フォーマットとモジュール定義の差分を検査し、`go test -race -cover ./...` でデータ競合とテストカバレッジを確認する。
 
@@ -76,3 +77,7 @@ gh extension install github/gh-actions-lock  # 初回のみ
 gh actions-lock
 gh actions-lock --verify
 ```
+
+## 依存関係の更新
+
+[Dependabot](.github/dependabot.yml) は毎週月曜の日本時間9時にGitHub ActionsとGoモジュールの更新を確認する。Actionsはまとめて1件の更新PRにする。PRでは `actions.lock` も確認し、必要に応じて上の手順で再生成する。Go本体やCIでインストールする `gh-actions-lock` の更新も別途確認する。

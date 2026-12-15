@@ -42,7 +42,7 @@ jobs:
           gh actions-lock --verify
       - uses: actions/setup-go@v7.1.0
         with:
-          go-version-file: .tool-versions
+          go-version-file: go.mod
           cache: false
 
       - name: Check formatting and module files
