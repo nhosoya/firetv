@@ -12,8 +12,12 @@ import (
 )
 
 type Client struct {
-	target string
-	run    func(...string) ([]byte, error)
+	target     string
+	runContext func(context.Context, ...string) ([]byte, error)
+}
+
+func (c *Client) run(args ...string) ([]byte, error) {
+	return c.runContext(context.Background(), args...)
 }
 
 func New(target, adb string, timeout time.Duration) (*Client, error) {
@@ -25,12 +29,12 @@ func New(target, adb string, timeout time.Duration) (*Client, error) {
 		return nil, errors.New("invalid time limit")
 	}
 	target = addr.String()
-	run := func(args ...string) ([]byte, error) {
+	run := func(parent context.Context, args ...string) ([]byte, error) {
 		op := args[0]
 		if op != "connect" {
 			args = append([]string{"-s", target}, args...)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		ctx, cancel := context.WithTimeout(parent, timeout)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, adb, args...)
 		cmd.WaitDelay = time.Second
@@ -56,7 +60,7 @@ func New(target, adb string, timeout time.Duration) (*Client, error) {
 		}
 		return data, nil
 	}
-	return &Client{target, run}, nil
+	return &Client{target: target, runContext: run}, nil
 }
 
 func tail(s string, n int) string {

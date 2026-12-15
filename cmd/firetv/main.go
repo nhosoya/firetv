@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"strings"
 	"time"
@@ -15,6 +14,9 @@ import (
 )
 
 const usage = `Usage: firetv [options] COMMAND [ARG] [options]
+  sequence STEP... [--interval seconds] [--dry-run]
+    Example: sequence power:on tv channel:5 volume:3 --dry-run
+    Steps: COMMAND[:ARG] | KEY:COUNT | wait:SECONDS | wait-app:ALIAS
   power [on|off|toggle] | volume [INDEX] | volume_up | volume_down | mute
   connect | status | apps | ui | screenshot | inspect
   home | back | up | down | left | right | select | play | pause
@@ -38,6 +40,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	wait := fs.Float64("wait", 0.8, "")
 	timeout := fs.Float64("timeout", 15, "")
 	fs.Bool("json", false, "")
+	dry := fs.Bool("dry-run", false, "")
+	interval := fs.Float64("interval", 0.2, "")
 	// Parse each group of flags so callers can place them on either side of COMMAND.
 	var positional []string
 	for len(args) > 0 {
@@ -51,7 +55,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		if strings.HasPrefix(args[0], "-") && args[0] != "-" {
 			n := 1
-			if !strings.Contains(args[0], "=") && strings.TrimLeft(args[0], "-") != "json" && len(args) > 1 {
+			name := strings.TrimLeft(args[0], "-")
+			if strings.HasPrefix(name, "dry-run=") {
+				fs.Usage()
+				return 2
+			}
+			if !strings.Contains(name, "=") && name != "json" && name != "dry-run" && len(args) > 1 {
 				n++
 			}
 			if err := fs.Parse(args[:n]); err != nil {
@@ -63,22 +72,19 @@ func run(args []string, stdout, stderr io.Writer) int {
 			args = args[1:]
 		}
 	}
-	if len(positional) == 0 || len(positional) > 2 || !firetv.Known(positional[0]) || !firetv.Level(*after) {
+	if len(positional) == 0 || !firetv.Level(*after) {
 		fs.Usage()
 		return 2
 	}
 	cmd := positional[0]
-	if cmd == "power" && len(positional) == 2 {
-		// A sleep request may immediately disconnect adb.
-		explicit := false
-		fs.Visit(func(f *flag.Flag) {
-			if f.Name == "after" {
-				explicit = true
-			}
-		})
-		if !explicit {
-			*after = "none"
-		}
+	explicit := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
+	if cmd != "sequence" && (len(positional) > 2 || !firetv.Known(cmd) || explicit["dry-run"] || explicit["interval"]) {
+		fs.Usage()
+		return 2
+	}
+	if cmd == "power" && len(positional) == 2 && !explicit["after"] {
+		*after = "none"
 	}
 	out := firetv.Result{"ok": false, "command": cmd}
 	adb := os.Getenv("FIRETV_ADB")
@@ -89,16 +95,27 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	var err error
-	switch {
-	case math.IsNaN(*wait) || math.IsNaN(*timeout) || *wait < 0 || *wait > 30 || *timeout <= 0 || *timeout > 120:
+	var plan *firetv.Sequence
+	duration := func(seconds float64) time.Duration { return time.Duration(seconds * float64(time.Second)) }
+	if !(*interval >= 0 && *interval <= 30 && *wait >= 0 && *wait <= 30 && *timeout > 0 && *timeout <= 120) {
 		err = errors.New("invalid time limit")
-	case *target == "":
-		err = errors.New("Set FIRETV_TARGET or --target to the TV IPv4:port")
-	default:
-		var client *firetv.Client
-		client, err = firetv.New(*target, adb, time.Duration(*timeout*float64(time.Second)))
-		if err == nil {
-			err = client.Execute(cmd, positional[1:], *after, time.Duration(*wait*float64(time.Second)), out)
+	} else if cmd == "sequence" {
+		plan, err = firetv.Plan(positional[1:], *after, duration(*interval), duration(*wait), duration(*timeout))
+	}
+	if err == nil {
+		switch {
+		case *dry:
+			plan.Describe(out)
+		case *target == "":
+			err = errors.New("Set FIRETV_TARGET or --target to the TV IPv4:port")
+		default:
+			var client *firetv.Client
+			client, err = firetv.New(*target, adb, duration(*timeout))
+			if err == nil && plan != nil {
+				err = plan.Execute(client, out)
+			} else if err == nil {
+				err = client.Execute(cmd, positional[1:], *after, duration(*wait), out)
+			}
 		}
 	}
 	code := 0

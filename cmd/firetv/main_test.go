@@ -90,3 +90,47 @@ esac
 		}
 	}
 }
+
+func TestSequenceValidation(t *testing.T) {
+	d := t.TempDir()
+	adb := filepath.Join(d, "fake")
+	t.Setenv("TRACE", filepath.Join(d, "trace"))
+	t.Setenv("FIRETV_ADB", adb)
+	if err := os.WriteFile(adb, []byte("#!/bin/sh\necho called >> \"$TRACE\"\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		args        string
+		code, steps int
+	}{
+		{"sequence home right:3 select --dry-run", 0, 5},
+		{"--dry-run sequence power:on tv channel:5 volume:3", 0, 4},
+		{"sequence home wait:1 channel:13", 1, 0},
+		{"sequence home --interval NaN", 1, 0},
+		{"sequence", 1, 0},
+		{"home --dry-run", 2, 0},
+		{"sequence home --dry-run=false", 2, 0},
+	} {
+		t.Setenv("FIRETV_TARGET", "10.0.0.1:5555")
+		if tc.code == 0 {
+			t.Setenv("FIRETV_TARGET", "")
+		}
+		var stdout, stderr bytes.Buffer
+		code := run(strings.Fields(tc.args), &stdout, &stderr)
+		if code != tc.code {
+			t.Fatal(tc, code, stdout.String(), stderr.String())
+		}
+		if code != 2 {
+			var out map[string]any
+			if json.Unmarshal(stdout.Bytes(), &out) != nil || stderr.Len() != 0 {
+				t.Fatal(tc, stdout.String())
+			}
+			if code == 0 && (out["dry_run"] != true || len(out["steps"].([]any)) != tc.steps) {
+				t.Fatal(out)
+			}
+		}
+	}
+	if _, err := os.Stat(os.Getenv("TRACE")); !os.IsNotExist(err) {
+		t.Fatal("unexpected adb call")
+	}
+}

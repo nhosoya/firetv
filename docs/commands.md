@@ -65,3 +65,33 @@ Go版ではヘルプはstdout、構文エラーはstderr。実行失敗時もstd
 | `volume_up` / `volume_down` / `mute` | 音量を1段階変更、または消音を反転。消音解除でも音が出る |
 
 引数なしの power と volume は問い合わせのみで、追加のstatus取得は行わない。音量0だけではミュートと断定できない。電源操作、設定変更、音量を上げる操作の前には必ず利用者に確認する。実機確認状況は[リモコン対応表](remote.md)を参照。
+
+## sequence（Go版）
+
+`firetv sequence STEP... [--interval 秒] [--after 種類] [--wait 秒] [--timeout 秒] [--dry-run]`
+
+```sh
+./bin/firetv sequence power:on tv channel:5 volume:3 --dry-run
+./bin/firetv sequence home right:3 select --interval 0.3 --dry-run
+./bin/firetv sequence launch:youtube wait-app:youtube wait:2 ui --dry-run
+./bin/firetv sequence tv channel:1 --after inspect --dry-run
+```
+
+`--dry-run` は接続先不要で、展開後の手順をJSONで返す。ADBは起動しない。実行するときだけ外す。実機の状態や音量範囲、アプリの有無は事前検証できない。
+
+| 手順・オプション | 動作 |
+|---|---|
+| `command:arg` | 単独の `power on` は `power:on` にする。channel、volume、hdmi は値を指定。検索語に空白があれば `'search:検索 語'` のように引用する |
+| `right:3` | 引数のないリモコンキーを正の整数回繰り返す。展開後は待機や観測を含めて全体で最大256手順 |
+| `--interval 0.2` | 連続する操作の間隔。既定0.2秒、0〜30秒。繰り返しにも適用する。明示した待機や状態取得の前後には足さない |
+| `wait:2` | その位置で2秒待つ。0〜30秒で小数可 |
+| `wait-app:youtube` | launch と同じ別名を使い、前面パッケージが一致するまで約200ms間隔で確認。--timeout がこの手順全体の期限。コンテンツの読み込み完了までは判定しない |
+| `status` / `ui` / `screenshot` / `inspect` / `volume` / `power` / `apps` | その時点の結果を手順内に記録。実行は自動で続く。内容を判断してから次の操作を選ぶ場合はそこでコマンドを分ける |
+| `--after` | 最終観測。既定status。末尾が電源オフなら `--after none` 推奨 |
+| `--wait` | 最後が操作で最終観測する場合だけ、その直前に待つ時間。既定0.8秒 |
+
+全手順の検証後に接続を1回確認する。途中の再接続や操作の自動再送は行わない。接続維持と各操作の反映が前提で、電源復帰やアプリ遷移には追加の待機が必要な場合がある。
+
+- `steps` は実行した順。展開後1始まりの `index`、`command`、必要なら `arg`、実行時は `ok`、`duration_ms`、送信時は `delivery` を含む。手順時間に操作間隔は含めない。全体の `duration_ms` は接続・待機・観測込み。
+- 最終観測は `final` に格納する。最後の手順の観測で足りる場合は再取得せず `final_step` にその番号を返す。例えば末尾がuiで既定のstatusなら、ui手順内の状態を参照する。
+- 実行エラーで終了値1。失敗した手順までの結果と `error` を返し、後続操作・最終観測は行わない。完了済みの操作は取り消されない。送達不明なら列全体を再実行しない。

@@ -87,7 +87,8 @@ func action(cmd, arg string) (string, error) {
 	return "", errors.New("invalid argument")
 }
 
-const dumpsys = "dumpsys window | grep mCurrentFocus; dumpsys activity activities | grep mResumedActivity; dumpsys media_session"
+const foreground = "dumpsys window | grep mCurrentFocus; dumpsys activity activities | grep mResumedActivity"
+const dumpsys = foreground + "; dumpsys media_session"
 
 func (c *Client) screenshot() (Result, error) {
 	data, err := c.run("exec-out", "screencap", "-p")
@@ -161,6 +162,37 @@ func (c *Client) Execute(cmd string, args []string, after string, wait time.Dura
 	if !Known(cmd) || !Level(after) || wait < 0 || wait > 30*time.Second {
 		return errors.New("invalid options")
 	}
+	op, err := prepare(cmd, args)
+	if err != nil {
+		return err
+	}
+	if err = c.start(out); err != nil {
+		return err
+	}
+	if err = c.perform(op, out); err != nil || op.request == "" {
+		return err
+	}
+	if after == "none" {
+		return nil
+	}
+	time.Sleep(wait)
+	err = c.observe(after, out)
+	if cmd == "launch" {
+		pkg, _, _ := strings.Cut(aliases()[op.arg], "/")
+		out["foreground_matches"] = out["package"] == pkg
+	}
+	return err
+}
+
+type step struct {
+	cmd, arg, request string
+	delay             time.Duration
+}
+
+func prepare(cmd string, args []string) (step, error) {
+	if !Known(cmd) {
+		return step{}, errors.New("unknown command")
+	}
 	control := cmd == "power" || cmd == "volume"
 	query := control && len(args) == 0
 	needsArg := (control && !query) || cmd == "hdmi" || cmd == "channel" || cmd == "launch" || cmd == "search"
@@ -168,22 +200,34 @@ func (c *Client) Execute(cmd string, args []string, after string, wait time.Dura
 	if needsArg && len(args) == 1 {
 		arg = args[0]
 	} else if needsArg || len(args) != 0 {
-		return errors.New("unexpected or missing argument")
+		return step{}, errors.New("unexpected or missing argument")
 	}
-	out["target"], out["connected"] = c.target, false
+
 	var request string
 	if !query && cmd != "connect" && cmd != "apps" && !Level(cmd) {
 		var err error
 		request, err = action(cmd, arg)
 		if err != nil {
-			return err
+			return step{}, err
 		}
 	}
+
+	return step{cmd: cmd, arg: arg, request: request}, nil
+}
+
+func (c *Client) start(out Result) error {
+	out["target"], out["connected"] = c.target, false
 	if err := c.connect(); err != nil {
 		return err
 	}
 	out["connected"] = true
-	if query {
+
+	return nil
+}
+
+func (c *Client) perform(op step, out Result) error {
+	cmd := op.cmd
+	if (cmd == "volume" || cmd == "power") && op.request == "" {
 		return c.readControl(cmd, out)
 	}
 	switch cmd {
@@ -207,7 +251,7 @@ func (c *Client) Execute(cmd string, args []string, after string, wait time.Dura
 		return c.observe(cmd, out)
 	}
 	out["delivery"] = "unknown"
-	reply, err := c.run("shell", request)
+	reply, err := c.run("shell", op.request)
 	if err != nil {
 		return err
 	}
@@ -221,14 +265,5 @@ func (c *Client) Execute(cmd string, args []string, after string, wait time.Dura
 		}
 	}
 	out["delivery"] = "sent"
-	if after == "none" {
-		return nil
-	}
-	time.Sleep(wait)
-	err = c.observe(after, out)
-	if cmd == "launch" {
-		pkg, _, _ := strings.Cut(aliases()[arg], "/")
-		out["foreground_matches"] = out["package"] == pkg
-	}
-	return err
+	return nil
 }

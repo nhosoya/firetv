@@ -1,6 +1,7 @@
 package firetv
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -19,7 +20,7 @@ func TestRemoteKeys(t *testing.T) {
 		t.Run(input, func(t *testing.T) {
 			args := strings.Fields(input)
 			calls := 0
-			c := Client{run: func(argv ...string) ([]byte, error) {
+			c := Client{runContext: func(_ context.Context, argv ...string) ([]byte, error) {
 				calls++
 				if calls == 1 && strings.Join(argv, " ") == "get-state" {
 					return []byte("device"), nil
@@ -53,7 +54,7 @@ func TestControlReports(t *testing.T) {
 	} {
 		args := strings.Fields(tc.input)
 		calls := 0
-		c := Client{run: func(argv ...string) ([]byte, error) {
+		c := Client{runContext: func(_ context.Context, argv ...string) ([]byte, error) {
 			calls++
 			if calls == 1 && argv[0] == "get-state" {
 				return []byte("device"), nil

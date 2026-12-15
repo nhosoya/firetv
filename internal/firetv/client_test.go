@@ -1,6 +1,7 @@
 package firetv
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -52,7 +53,7 @@ func TestScope(t *testing.T) {
 			t.Fatal(s)
 		}
 	}
-	c := Client{run: func(...string) ([]byte, error) { t.Fatal("unexpected adb"); return nil, nil }}
+	c := Client{runContext: func(context.Context, ...string) ([]byte, error) { t.Fatal("unexpected adb"); return nil, nil }}
 	for _, args := range [][]string{{"volume", "-1"}, {"volume", "01"}, {"volume", "4;id"}, {"volume", "999999999999"}, {"power", ""}, {"power", "reboot"}, {"delete"}, {"record"}, {"settings"}, {"channel", "13"}, {"hdmi", "5"}, {"launch", "other"}, {"search", " "}, {"select", "extra"}, {"search"}} {
 		if err := c.Execute(args[0], args[1:], "none", 0, Result{}); err == nil {
 			t.Fatal(args)
@@ -79,7 +80,7 @@ func TestDelivery(t *testing.T) {
 		{"inspect", []string{"device", "", "", "mCurrentFocus=Window{x u0 p/.Main}"}, []string{"get-state", "exec-out uiautomator dump /dev/tty", "exec-out screencap -p", "shell " + dumpsys}, nil, false},
 	} {
 		var calls []string
-		c := Client{"target", func(args ...string) ([]byte, error) {
+		c := Client{target: "target", runContext: func(_ context.Context, args ...string) ([]byte, error) {
 			calls = append(calls, strings.Join(args, " "))
 			if len(calls) > len(tc.replies) {
 				t.Fatal(calls)
@@ -104,7 +105,7 @@ func TestDelivery(t *testing.T) {
 func TestScreenshot(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	data := []byte("\x89PNG\r\n\x1a\n")
-	c := Client{run: func(...string) ([]byte, error) { return data, nil }}
+	c := Client{runContext: func(context.Context, ...string) ([]byte, error) { return data, nil }}
 	if _, err := c.screenshot(); err == nil {
 		t.Fatal("truncated")
 	}

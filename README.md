@@ -12,6 +12,14 @@ mise exec -- go build -o bin/firetv ./cmd/firetv
 
 Go導入済みなら `go build -o bin/firetv ./cmd/firetv` だけでよい。リポジトリ直下の `./firetv` は移行前のPython版なので上書きしない。実行ファイルをPATHに入れる場合は `go install ./cmd/firetv` も利用できる。
 
+## 複数操作を確認する
+
+```sh
+./bin/firetv sequence power:on tv channel:5 volume:3 --dry-run
+```
+
+接続なしで手順を検証し、JSONで表示する。実行時は対象と操作内容を確認してから `--dry-run` を外す。[繰り返し、待機、途中・最終状態の取得](docs/commands.md#sequencego版)も指定できる。
+
 ## 接続
 
 所有するテレビでADBデバッグとPCからの接続を許可しておく。Macでadbがなければ `brew install --cask android-platform-tools` で導入できる。Go版は `FIRETV_ADB`、`/opt/homebrew/bin/adb`、PATH上の `adb` の順で参照する。
