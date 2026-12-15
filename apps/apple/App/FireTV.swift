@@ -358,26 +358,34 @@ private struct RemotePanel: View {
     var body: some View {
         GeometryReader { geometry in
             ScrollView {
-                VStack(spacing: 16) {
-                    header
-                    Text(tv.message)
-                        .font(.callout)
-                        .foregroundStyle(tv.failed ? Color.orange : .secondary)
-                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .topLeading)
-                        .accessibilityIdentifier("remote.status")
+                let wide = tv.connected && geometry.size.width >= 660
+                let layout = wide
+                    ? AnyLayout(HStackLayout(alignment: .center, spacing: 32))
+                    : AnyLayout(VStackLayout(spacing: 12))
+                layout {
+                    VStack(spacing: 12) {
+                        header
+                        Text(tv.message)
+                            .font(.callout)
+                            .foregroundStyle(tv.failed ? Color.orange : .secondary)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
+                            .accessibilityIdentifier("remote.status")
+                        if tv.connected {
+                            details(wide: wide)
+                        } else {
+                            connection
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    if !wide { Spacer(minLength: 0) }
                     if tv.connected {
-                        details
-                        Spacer(minLength: 0)
                         keypad
                             .disabled(tv.busy)
                             .opacity(tv.busy ? 0.55 : 1)
-                    } else {
-                        connection
-                        Spacer(minLength: 0)
                     }
                 }
-                .padding(20)
-                .frame(maxWidth: 440, minHeight: geometry.size.height)
+                .padding(16)
+                .frame(maxWidth: wide ? 880 : 440, minHeight: geometry.size.height)
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
@@ -443,15 +451,25 @@ private struct RemotePanel: View {
         }
     }
 
-    private var details: some View {
+    private var foreground: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(tv.current).font(.callout.monospaced())
+            if !tv.focus.isEmpty { Text(tv.focus).font(.footnote) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 8)
+    }
+
+    private func details(wide: Bool) -> some View {
         HStack {
-            DisclosureGroup("前面アプリ", isExpanded: $showDetails) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(tv.current).font(.callout.monospaced())
-                    if !tv.focus.isEmpty { Text(tv.focus).font(.footnote) }
+            if wide {
+                VStack(alignment: .leading) {
+                    Text("前面アプリ").font(.headline)
+                    foreground
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 8)
+                .padding(.vertical, 10)
+            } else {
+                DisclosureGroup("前面アプリ", isExpanded: $showDetails) { foreground }
             }
             Spacer()
             Button { send(.app) } label: {
@@ -503,7 +521,7 @@ private struct RemotePanel: View {
                     Text(action.label).font(.title3.bold())
                 }
             }
-            .frame(maxWidth: vertical ? 100 : .infinity, minHeight: wide ? 64 : 80)
+            .frame(maxWidth: vertical ? 100 : .infinity, minHeight: wide ? 56 : 68)
             .foregroundStyle(action == .select ? Color.black : .white)
             .background(action == .select ? Color.mint : .white.opacity(0.13),
                         in: RoundedRectangle(cornerRadius: 24))
@@ -516,7 +534,6 @@ private struct RemotePanel: View {
     }
 }
 
-#if DEBUG
 @MainActor private func remotePreview(connected: Bool = false, busy: Bool = false, failed: Bool = false) -> some View {
     let tv = Television(host: "")
     tv.connected = connected
@@ -526,7 +543,7 @@ private struct RemotePanel: View {
         tv.message = Television.unknownDelivery(.right)
     } else if connected {
         tv.current = "example.launcher"
-        tv.focus = "サンプル"
+        tv.focus = "ホーム（モック）"
         tv.message = "前面アプリを更新しました"
     } else if busy {
         tv.fingerprint = Array(repeating: "AB", count: 16).joined(separator: ":")
@@ -539,4 +556,3 @@ private struct RemotePanel: View {
 #Preview("接続中") { remotePreview(busy: true) }
 #Preview("操作可能") { remotePreview(connected: true) }
 #Preview("エラー") { remotePreview(failed: true) }
-#endif
