@@ -70,26 +70,3 @@ jobs:
           ./bin/firetv --help
           ./bin/firetv sequence home right:3 select --dry-run |
             jq -e '.ok and .dry_run and ([.steps[].command] == ["home","right","right","right","select"])'
-
-      - name: Build macOS and Linux downloads
-        if: matrix.os == 'ubuntu-latest' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        run: |
-          mkdir -p dist
-          for os in darwin linux; do
-            for arch in arm64 amd64; do
-              GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go build -trimpath \
-                -o "dist/firetv-$os-$arch" ./cmd/firetv
-            done
-          done
-          cd dist
-          sha256sum firetv-* > SHA256SUMS
-          sha256sum -c SHA256SUMS
-          ./firetv-linux-amd64 --help
-
-      - name: Upload CLI binaries
-        if: matrix.os == 'ubuntu-latest' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: firetv-binaries
-          path: dist/
-          if-no-files-found: error

@@ -8,38 +8,6 @@ Goの単一バイナリから外部の `adb` を呼び出します。テレビ�
 
 ## インストール
 
-### ビルド済みバイナリを使う
-
-GoやGitは不要です。GitHubにサインインして [main のCI実行一覧](https://github.com/nhosoya/firetv-cli/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush) を開き、最新のUbuntuジョブが成功した実行を選びます。**Artifacts** から **firetv-binaries** をダウンロードし、ZIPを展開してそのフォルダに移動してください。
-
-認証済みのGitHub CLIでも取得できます。`RUN_ID` は選んだ実行のURLにある `/runs/` 直後の数字です。
-
-```sh
-gh run download RUN_ID -R nhosoya/firetv-cli -n firetv-binaries -D firetv-binaries
-cd firetv-binaries
-```
-
-すべてのファイルのチェックサムが一致することを確認してください。以下はApple Silicon Macの例です。他の環境では `install` のファイル名を表から選びます。Linuxでは `shasum` の代わりに `sha256sum -c SHA256SUMS` も使えます。
-
-| 環境（`uname -sm`） | ファイル |
-|---|---|
-| macOS (`Darwin arm64`) | `firetv-darwin-arm64` |
-| macOS (`Darwin x86_64`) | `firetv-darwin-amd64` |
-| Linux (`Linux x86_64`) | `firetv-linux-amd64` |
-| Linux (`Linux aarch64`) | `firetv-linux-arm64` |
-
-```sh
-shasum -a 256 -c SHA256SUMS
-mkdir -p "$HOME/.local/bin"
-install -m 755 firetv-darwin-arm64 "$HOME/.local/bin/firetv"
-export PATH="$HOME/.local/bin:$PATH"
-firetv --help
-```
-
-次回以降も使うにはシェルの起動ファイルに上の `export` 行を追加します。CIの成果物には保存期限があります。macOS用バイナリはAppleの公証を受けていません。実行が制限される場合はソースからビルドしてください。
-
-### ソースからビルドする
-
 macOSまたはLinuxでGitと[必要なバージョンのGo](go.mod)を用意し、ソースからビルドします。
 
 ```sh
