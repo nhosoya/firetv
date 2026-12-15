@@ -131,7 +131,20 @@ enum RemoteAction: String {
 }
 
 @MainActor final class Television: ObservableObject {
-    @Published var host = ProcessInfo.processInfo.environment["FIRETV_HOST"] ?? ""
+    @Published var host: String
+
+    init(host: String = ProcessInfo.processInfo.environment["FIRETV_HOST"] ?? "") {
+        self.host = host
+    }
+
+    #if DEBUG
+    func previewFailure() {
+        busy = true
+        pendingKey = .right
+        disconnect(.timeout)
+    }
+    #endif
+
     @Published var message = "同じWi-Fiのテレビに接続してください"
     @Published var fingerprint = ""
     @Published var current = ""
@@ -312,41 +325,211 @@ enum RemoteAction: String {
 struct Control: View {
     @StateObject private var tv = Television()
     @Environment(\.scenePhase) private var phase
+
     var body: some View {
-        ScrollView {
-            VStack(alignment:.leading,spacing:22) {
-                Label("Fire TV",systemImage:"tv").font(.largeTitle.bold())
-                Text(tv.connected ? "VIERA  •  接続済み" : "VIERA  •  未接続").foregroundStyle(.mint)
-                if !tv.connected {
-                    TextField("テレビのIPv4アドレス",text:$tv.host)
-                        .textFieldStyle(.roundedBorder).disabled(tv.busy)
-                    Button("接続する") {Task {await tv.execute(.connect)}}
-                        .buttonStyle(.borderedProminent).disabled(tv.busy || tv.host.isEmpty)
-                }
-                if tv.busy {ProgressView()}
-                Text(tv.message).font(.headline)
-                if !tv.fingerprint.isEmpty {
-                    Text(tv.fingerprint).font(.system(.body,design:.monospaced))
-                    Text("指紋が一致した場合のみ許可してください。鍵は今回の接続だけで使います。").font(.footnote)
-                }
-                if tv.connected {
-                    VStack(alignment:.leading,spacing:10) {
-                        Text("前面アプリ").foregroundStyle(.secondary)
-                        Text(tv.current).font(.body.monospaced())
-                        Text(tv.focus).font(.caption)
-                    }.frame(maxWidth:.infinity,alignment:.leading).padding().background(.white.opacity(0.08),in:RoundedRectangle(cornerRadius:14))
-                    HStack {
-                        ForEach([RemoteAction.left, .home, .right],id:\.self) { key in
-                            Button {Task {await tv.execute(key)}} label: {
-                                Image(systemName:key == .home ? "house" : "chevron."+key.rawValue).frame(maxWidth:.infinity,minHeight:48)
-                            }.accessibilityLabel(key.label)
-                        }
-                    }.buttonStyle(.bordered).disabled(tv.busy)
-                    Button("前面アプリを更新") {Task {await tv.execute(.app)}}.disabled(tv.busy)
-                }
-                if tv.connected || tv.busy {Button("切断",role:.destructive) {tv.disconnect()}}
-            }.padding(24).frame(maxWidth:520)
-        }.task {await tv.startIfRequested()}
-        .onChange(of:phase) {_, state in if state == .background {tv.disconnect()} }
+        RemotePanel(tv: tv) { action in
+            Task { await tv.execute(action) }
+        }
+        .task { await tv.startIfRequested() }
+        .onChange(of: phase) { _, state in
+            if state == .background { tv.disconnect() }
+        }
     }
 }
+
+private struct RemotePanel: View {
+    @ObservedObject var tv: Television
+    let send: (RemoteAction) -> Void
+    @State private var showDetails = false
+    @FocusState private var editing: Bool
+
+    private var state: String {
+        if tv.failed { return "エラー・未接続" }
+        if tv.connected { return tv.busy ? "接続済み・処理中" : "接続済み" }
+        return tv.busy ? "接続中" : "未接続"
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(spacing: 16) {
+                    header
+                    Text(tv.message)
+                        .font(.callout)
+                        .foregroundStyle(tv.failed ? Color.orange : .secondary)
+                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .topLeading)
+                        .accessibilityIdentifier("remote.status")
+                    if tv.connected {
+                        details
+                        Spacer(minLength: 0)
+                        keypad
+                            .disabled(tv.busy)
+                            .opacity(tv.busy ? 0.55 : 1)
+                    } else {
+                        connection
+                        Spacer(minLength: 0)
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: 440, minHeight: geometry.size.height)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .background(Color(red: 0.045, green: 0.08, blue: 0.13).ignoresSafeArea())
+        .tint(.mint)
+        .onChange(of: tv.connected) { _, _ in showDetails = false }
+        .onChange(of: tv.message) { _, message in
+            if !tv.busy || !tv.fingerprint.isEmpty {
+                AccessibilityNotification.Announcement(message).post()
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("Fire TV", systemImage: "tv").font(.title.bold())
+                HStack {
+                    if tv.busy { ProgressView().controlSize(.small).accessibilityHidden(true) }
+                    Text(state).font(.subheadline.bold())
+                }
+                .foregroundStyle(tv.connected ? Color.mint : .secondary)
+            }
+            Spacer()
+            if tv.connected || tv.busy {
+                Button(role: .destructive) {
+                    tv.disconnect()
+                } label: {
+                    Text(tv.connected ? "切断" : "中止").frame(minWidth: 48, minHeight: 44)
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+    }
+
+    private var connection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            TextField("テレビのIPv4アドレス", text: $tv.host)
+                .focused($editing)
+                .textFieldStyle(.roundedBorder)
+                .font(.title3.monospacedDigit())
+                .disabled(tv.busy)
+                #if os(iOS)
+                .keyboardType(.decimalPad)
+                #endif
+            if !tv.fingerprint.isEmpty {
+                Text("接続鍵の指紋").font(.headline)
+                Text(tv.fingerprint).font(.body.monospaced()).textSelection(.enabled)
+                Text("テレビの指紋と一致する場合のみ、今回だけ許可してください。切断すると鍵を破棄します。")
+                    .font(.footnote)
+            } else if !tv.busy {
+                Button {
+                    editing = false
+                    send(.connect)
+                } label: {
+                    Text(RemoteAction.connect.label).font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(tv.host.isEmpty)
+            }
+        }
+    }
+
+    private var details: some View {
+        HStack {
+            DisclosureGroup("前面アプリ", isExpanded: $showDetails) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(tv.current).font(.callout.monospaced())
+                    if !tv.focus.isEmpty { Text(tv.focus).font(.footnote) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 8)
+            }
+            Spacer()
+            Button { send(.app) } label: {
+                Image(systemName: "arrow.clockwise").frame(width: 48, height: 48)
+            }
+            .accessibilityLabel(RemoteAction.app.label)
+            .disabled(tv.busy)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var keypad: some View {
+        VStack(spacing: 18) {
+            Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+                GridRow {
+                    key(.up, "chevron.up").gridCellColumns(3)
+                }
+                GridRow {
+                    key(.left, "chevron.left")
+                    key(.select, nil)
+                    key(.right, "chevron.right")
+                }
+                GridRow {
+                    key(.down, "chevron.down").gridCellColumns(3)
+                }
+            }
+            HStack(spacing: 12) {
+                key(.back, "arrow.uturn.backward")
+                key(.home, "house.fill")
+            }
+        }
+        .frame(maxWidth: 340)
+    }
+
+    private func key(_ action: RemoteAction, _ icon: String?) -> some View {
+        let wide = action == .back || action == .home
+        let vertical = action == .up || action == .down
+        return Button {
+            send(action)
+        } label: {
+            Group {
+                if wide, let icon {
+                    Label(action.label, systemImage: icon).font(.headline)
+                } else if let icon {
+                    Image(systemName: icon).font(.title2.bold())
+                } else {
+                    Text(action.label).font(.title3.bold())
+                }
+            }
+            .frame(maxWidth: vertical ? 100 : .infinity, minHeight: wide ? 64 : 80)
+            .foregroundStyle(action == .select ? Color.black : .white)
+            .background(action == .select ? Color.mint : .white.opacity(0.13),
+                        in: RoundedRectangle(cornerRadius: 24))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(action.label)
+        .accessibilityIdentifier("remote.\(action.rawValue)")
+        .accessibilityHint(action == .select ? "テレビで選択先を確認してから実行してください" : "")
+    }
+}
+
+#if DEBUG
+@MainActor private func remotePreview(connected: Bool = false, busy: Bool = false, failed: Bool = false) -> some View {
+    let tv = Television(host: "")
+    tv.connected = connected
+    tv.busy = busy
+    if failed {
+        tv.previewFailure()
+    } else if connected {
+        tv.current = "example.launcher"
+        tv.focus = "サンプル"
+        tv.message = "前面アプリを更新しました"
+    } else if busy {
+        tv.fingerprint = Array(repeating: "AB", count: 16).joined(separator: ":")
+        tv.message = "テレビで一時的に接続を許可してください"
+    }
+    return RemotePanel(tv: tv, send: { _ in }).preferredColorScheme(.dark)
+}
+
+#Preview("接続前") { remotePreview() }
+#Preview("接続中") { remotePreview(busy: true) }
+#Preview("操作可能") { remotePreview(connected: true) }
+#Preview("エラー") { remotePreview(failed: true) }
+#endif
