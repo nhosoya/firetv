@@ -86,14 +86,46 @@ struct Dashboard: View {
 }
 
 enum LinkError: LocalizedError {
-    case address, model, command, timeout, connection
+    case address, model, command, timeout, connection, observation
     var errorDescription: String? {
         switch self {
+        case .observation: "キーは送信済みです。画面の変化を確認できず切断しました"
         case .address: "テレビのプライベートIPv4アドレスを確認してください"
         case .model: "対象のテレビと機種が一致しません"
         case .command: "操作結果を確認できませんでした。自動再送はしません"
         case .timeout: "接続または応答がタイムアウトしました"
         case .connection: "テレビと接続できません。Wi-Fiと接続許可を確認してください"
+        }
+    }
+}
+
+enum RemoteAction: String {
+    case connect, app, up, down, left, right, select, back, home
+
+    var keyCommand: String? {
+        switch self {
+        case .connect, .app: nil
+        case .home: "input keyevent 3"
+        case .back: "input keyevent 4"
+        case .up: "input keyevent 19"
+        case .down: "input keyevent 20"
+        case .left: "input keyevent 21"
+        case .right: "input keyevent 22"
+        case .select: "input keyevent 23"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .connect: "接続する"
+        case .app: "前面アプリを更新"
+        case .home: "ホーム"
+        case .back: "戻る"
+        case .up: "上"
+        case .down: "下"
+        case .left: "左"
+        case .right: "右"
+        case .select: "決定"
         }
     }
 }
@@ -106,6 +138,8 @@ enum LinkError: LocalizedError {
     @Published var focus = ""
     @Published var connected = false
     @Published var busy = false
+    @Published private(set) var failed = false
+    private var pendingKey: RemoteAction?
     private var link: AdbConnection?
     private var generation = 0
     private var deadline: Task<Void,Never>?
@@ -117,7 +151,8 @@ enum LinkError: LocalizedError {
         fflush(nil)
     }
 
-    func disconnect() {
+    func disconnect(_ error: LinkError? = nil) {
+        guard connected || busy else { return }
         generation += 1
         deadline?.cancel()
         if let old = link {Task {await old.close()}}
@@ -127,15 +162,20 @@ enum LinkError: LocalizedError {
         current = ""
         focus = ""
         fingerprint = ""
-        report("未接続")
+        failed = error != nil || pendingKey != nil
+        if let pendingKey {
+            report("「\(pendingKey.label)」の送達は不明です。再送せず切断しました。テレビ画面を確認してください。")
+        } else {
+            report(error?.localizedDescription ?? "切断しました")
+        }
+        pendingKey = nil
     }
 
     func watchdog(seconds: Int) {
         deadline?.cancel()
         deadline = Task {
             do {try await Task.sleep(for:.seconds(seconds))} catch {return}
-            disconnect()
-            report(LinkError.timeout.localizedDescription)
+            disconnect(.timeout)
         }
     }
 
@@ -154,7 +194,8 @@ enum LinkError: LocalizedError {
         return data
     }
 
-    private func perform(_ tokens: [String], _ client: AdbConnection, _ ticket: Int) async throws -> Event.Result {
+    private func perform(_ step: RemoteAction, _ client: AdbConnection, _ ticket: Int) async throws -> Event.Result {
+        let tokens = step == .app ? ["app"] : [step.rawValue, step == .home ? "wait:2" : "wait:0.5", "app", "focus"]
         var bytes = Array(String(decoding:try JSONEncoder().encode(tokens),as:UTF8.self).utf8CString)
         var level = Array("none".utf8CString)
         let job = FTStart(&bytes,&level,20000)
@@ -168,6 +209,11 @@ enum LinkError: LocalizedError {
             free(raw)
             let event = try JSONDecoder().decode(Event.self,from:data)
             if let result = event.result {
+                if step.keyCommand != nil {
+                    guard pendingKey == step, result.steps?.first?.delivery == "sent" else { throw LinkError.command }
+                    pendingKey = nil
+                    guard result.ok else { throw LinkError.observation }
+                }
                 guard result.ok else {throw LinkError.command}
                 return result
             }
@@ -180,11 +226,14 @@ enum LinkError: LocalizedError {
                 answer = Data("device".utf8)
             case ["exec-out","uiautomator","dump","/dev/tty"]:
                 answer = try await read(client,"uiautomator dump /dev/tty")
+            case ["shell", "dumpsys window displays | grep 'mCurrentFocus=Window' || { dumpsys window | grep mCurrentFocus; dumpsys activity activities | grep mResumedActivity; true; }"]:
+                answer = try await read(client, args[1])
             default:
-                guard args.count == 2, args[0] == "shell",
-                    args[1].hasPrefix("dumpsys window ") || ["input keyevent 3","input keyevent 21","input keyevent 22"].contains(args[1])
-                else {throw LinkError.command}
-                answer = try await read(client,args[1])
+                guard pendingKey == nil, let command = step.keyCommand, args == ["shell", command] else {
+                    throw LinkError.command
+                }
+                pendingKey = step
+                answer = try await read(client, command)
             }
             guard ticket == generation else {throw CancellationError()}
             let accepted = answer.withUnsafeMutableBytes {FTReply(job,serial,$0.baseAddress,Int32($0.count))}
@@ -196,16 +245,18 @@ enum LinkError: LocalizedError {
     func startIfRequested() async {
         guard !tapped, ProcessInfo.processInfo.environment["FIRETV_TEST"] == "navigation" else {return}
         tapped = true
-        await execute("connect", test:true)
+        await execute(.connect, test:true)
     }
 
-    func execute(_ key: String, test: Bool = false) async {
-        guard !busy else {return}
+    func execute(_ key: RemoteAction, test: Bool = false) async {
+        guard !busy, connected == (key != .connect), !test || key == .connect else { return }
+        failed = false
+        if connected { message = key == .app ? "更新中…" : "「\(key.label)」を送信・確認中…" }
         busy = true
         let ticket = generation
         defer { if ticket == generation {busy = false;deadline?.cancel()} }
         do {
-            if key == "connect" {
+            if key == .connect {
                 guard let address = IPv4Address(host) else {throw LinkError.address}
                 let octets = Array(address.rawValue)
                 guard octets[0] == 10 || (octets[0] == 172 && (16...31).contains(octets[1])) ||
@@ -226,29 +277,34 @@ enum LinkError: LocalizedError {
                 report("機種を確認しました")
             }
             guard let client = link, connected else {throw LinkError.connection}
-            let keys = test ? ["app","home","right","left"] : [key == "connect" ? "app" : key]
+            let keys: [RemoteAction] = test ? [.app, .home, .right, .left] : [key == .connect ? .app : key]
             for step in keys {
                 guard generation == ticket else {return}
                 watchdog(seconds:22)
-                let moved = step != "app"
-                let tokens = moved ? [step, step == "home" ? "wait:2" : "wait:0.5","app","focus"] : ["app"]
-                let r = try await perform(tokens,client,ticket)
+                let moved = step != .app
+                let r = try await perform(step,client,ticket)
+                guard generation == ticket else { return }
                 guard let pkg = r.steps?.compactMap({$0.package}).last else {throw LinkError.command}
                 current = pkg
                 let item = r.steps?.last?.focus
                 focus = [item?["text"]?.value,item?["id"]?.value,item?["bounds"]?.value].compactMap{$0}.joined(separator:" ")
-                report("\(step) · \(pkg)")
-                if moved {
+                if test { report("\(step.rawValue) · \(pkg)") }
+                if moved && test {
                     print("focus \(item?["id"]?.value ?? "-") \(item?["bounds"]?.value ?? "-")")
                     fflush(nil)
-                    if test && pkg != "com.amazon.tv.launcher" {throw LinkError.command}
+                    if pkg != "com.amazon.tv.launcher" {throw LinkError.command}
                 }
             }
-            report(test ? "実機テスト完了" : "更新しました")
+            if test {
+                report("実機テスト完了")
+            } else if key.keyCommand != nil {
+                message = "「\(key.label)」を送信しました。テレビ画面を確認してください。"
+            } else {
+                message = "前面アプリを更新しました"
+            }
         } catch {
             guard ticket == generation else {return}
-            disconnect()
-            report((error as? LinkError ?? .connection).localizedDescription)
+            disconnect(error as? LinkError ?? .connection)
         }
     }
 }
@@ -264,7 +320,7 @@ struct Control: View {
                 if !tv.connected {
                     TextField("テレビのIPv4アドレス",text:$tv.host)
                         .textFieldStyle(.roundedBorder).disabled(tv.busy)
-                    Button("接続する") {Task {await tv.execute("connect")}}
+                    Button("接続する") {Task {await tv.execute(.connect)}}
                         .buttonStyle(.borderedProminent).disabled(tv.busy || tv.host.isEmpty)
                 }
                 if tv.busy {ProgressView()}
@@ -280,13 +336,13 @@ struct Control: View {
                         Text(tv.focus).font(.caption)
                     }.frame(maxWidth:.infinity,alignment:.leading).padding().background(.white.opacity(0.08),in:RoundedRectangle(cornerRadius:14))
                     HStack {
-                        ForEach(["left","home","right"],id:\.self) { key in
+                        ForEach([RemoteAction.left, .home, .right],id:\.self) { key in
                             Button {Task {await tv.execute(key)}} label: {
-                                Image(systemName:key == "home" ? "house" : "chevron."+key).frame(maxWidth:.infinity,minHeight:48)
-                            }.accessibilityLabel(key)
+                                Image(systemName:key == .home ? "house" : "chevron."+key.rawValue).frame(maxWidth:.infinity,minHeight:48)
+                            }.accessibilityLabel(key.label)
                         }
                     }.buttonStyle(.bordered).disabled(tv.busy)
-                    Button("前面アプリを更新") {Task {await tv.execute("app")}}.disabled(tv.busy)
+                    Button("前面アプリを更新") {Task {await tv.execute(.app)}}.disabled(tv.busy)
                 }
                 if tv.connected || tv.busy {Button("切断",role:.destructive) {tv.disconnect()}}
             }.padding(24).frame(maxWidth:520)
