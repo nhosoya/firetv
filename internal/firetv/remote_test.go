@@ -50,7 +50,7 @@ func TestControlReports(t *testing.T) {
 		{"volume", "cmd media_session volume --stream 3 --get", "volume is 5 in range [0..4]", "", false},
 		{"volume 4", "cmd media_session volume --stream 3 --set 4 --get", report, "sent", true},
 		{"volume 200", "cmd media_session volume --stream 3 --set 200 --get", "Error: invalid volume index", "rejected", false},
-		{"volume 4", "cmd media_session volume --stream 3 --set 4 --get", "", "unknown", false},
+		{"volume 4", "cmd media_session volume --stream 3 --set 4 --get", "unrecognized", "unknown", false},
 	} {
 		args := strings.Fields(tc.input)
 		calls := 0
@@ -75,6 +75,41 @@ func TestControlReports(t *testing.T) {
 		}
 		if tc.ok && args[0] == "volume" && out["volume"].(Result)["current"] != 4 {
 			t.Fatal(out)
+		}
+	}
+}
+
+func TestSilentVolume(t *testing.T) {
+	for _, arg := range []string{"", "1", "2"} {
+		calls := 0
+		c := Client{runContext: func(_ context.Context, args ...string) ([]byte, error) {
+			calls++
+			switch calls {
+			case 1:
+				return []byte("device"), nil
+			case 2:
+				want := volumeCommand
+				if arg != "" {
+					want += " --set " + arg
+				}
+				if args[1] != want+" --get" {
+					t.Fatal(args)
+				}
+				return nil, nil
+			case 3:
+				if args[1] != musicDump {
+					t.Fatal(args)
+				}
+				return []byte("- STREAM_MUSIC:\n  Min: 0\n  Max: 10\n  Muted: false\n  streamVolume:1\n  Current: 2 (speaker): 9\n- STREAM_ALARM:\n"), nil
+			default:
+				t.Fatal("unexpected replay")
+				return nil, nil
+			}
+		}}
+		out := Result{}
+		err := c.Execute("volume", strings.Fields(arg), "none", 0, out)
+		if (err != nil) != (arg == "2") || calls != 3 || out["volume"].(Result)["current"] != 1 || out["volume"].(Result)["muted"] != false {
+			t.Fatal(err, out)
 		}
 	}
 }

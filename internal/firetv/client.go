@@ -9,6 +9,7 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -260,8 +261,11 @@ func (c *Client) perform(op step, out Result) error {
 		return errors.New(prefix(string(reply), 400))
 	}
 	if cmd == "volume" {
-		if err := readVolume(reply, out); err != nil {
+		if err := c.readVolume(reply, out); err != nil {
 			return err
+		}
+		if strconv.Itoa(out["volume"].(Result)["current"].(int)) != op.arg {
+			return errors.New("volume does not match requested index")
 		}
 	}
 	out["delivery"] = "sent"

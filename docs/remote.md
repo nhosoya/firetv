@@ -4,7 +4,7 @@
 
 ADB欄の数字は `adb -s <target> shell input keyevent <数字>` の末尾。キーの意味は[Android KeyEvent](https://developer.android.com/reference/android/view/KeyEvent)に基づく候補。物理ボタンの存在はFire OSでのADB動作を保証しない。表の順に試す手順ではない。
 
-- **実機確認済み** は既存の実機報告で効果まで分かった操作。Go版は全件モックのみ。
+- **実機確認済み** は実機で効果まで分かった操作。Go版の確認範囲は[検証メモ](devices.md)を参照。
 - **コマンド送信のみ確認済み** は実機に送信した記録があり、効果が不明な操作。現在この区分に確定できるものはない。
 - **未検証** は該当操作を実機で確認できていないもの。
 - **非対応** は現行CLIから実行できない機能を示す。テレビ側の機能の有無とは別。
@@ -45,8 +45,8 @@ ADB欄の数字は `adb -s <target> shell input keyevent <数字>` の末尾。�
 
 | Go CLI | ADB候補 | 状況 |
 |---|---|---|
-| `power` / `power on` / `power off` | `dumpsys power` の mWakefulness / 224 / 223 | 未検証。ADBが切れた端末の起動は保証できない |
-| `volume` / `volume N` | `cmd media_session volume --stream 3 --get` / `--set N --get` | 絶対指定は過去に実機確認済み。今回の構文と読取は未検証 |
+| `power` / `power on` / `power off` | `dumpsys power` の mWakefulness / 224 / 223 | Go版で実機確認済み。ADBが切れた端末の起動は保証できない |
+| `volume` / `volume N` | `cmd media_session volume --stream 3 --get` / `--set N --get` | Go版で絶対指定・読取を実機確認済み。応答が空なら dumpsys audio で確認 |
 | `hdmi 1` 〜 `hdmi 4` | 243〜246 | 未検証 |
 | `play` / `pause` | 126 / 127 | 未検証 |
 | `skip_backward` / `skip_forward` | 273 / 272 | 未検証。秒数はアプリ依存 |
@@ -55,4 +55,4 @@ ADB欄の数字は `adb -s <target> shell input keyevent <数字>` の末尾。�
 
 アプリ別名はNetflixが `com.netflix.ninja/.MainActivity`、YouTubeが `com.amazon.firetv.youtube/dev.cobalt.app.MainActivity`。任意のパッケージやコンポーネントを引数に取らない。
 
-音量の根拠はAndroid 11の[MediaShellCommand](https://android.googlesource.com/platform/prebuilts/fullsdk/sources/android-30/+/refs/heads/androidx-room-release/com/android/server/media/MediaShellCommand.java) と [VolumeCtrl](https://android.googlesource.com/platform/prebuilts/fullsdk/sources/android-30/+/refs/heads/androidx-room-release/com/android/server/media/VolumeCtrl.java)。Fire OSによる差異は実機許可後に確認する。
+音量の根拠はAndroid 11の[MediaShellCommand](https://android.googlesource.com/platform/prebuilts/fullsdk/sources/android-30/+/refs/heads/androidx-room-release/com/android/server/media/MediaShellCommand.java) と [VolumeCtrl](https://android.googlesource.com/platform/prebuilts/fullsdk/sources/android-30/+/refs/heads/androidx-room-release/com/android/server/media/VolumeCtrl.java)。Fire OSでの差異は検証メモを参照。

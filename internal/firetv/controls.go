@@ -23,14 +23,39 @@ func volumeAction(arg string) (string, error) {
 	return volumeCommand + " --set " + arg + " --get", nil
 }
 
-func readVolume(reply []byte, out Result) error {
-	m := volumeReport.FindSubmatch(reply)
+// Some Fire OS builds exit successfully without printing --get results.
+// Read only the music stream, never retry the volume change.
+const musicDump = "dumpsys audio | sed -n '/^- STREAM_MUSIC:/,/^-/p'"
+
+var musicField = regexp.MustCompile(`(?m)^[ \t]*(Min|Max|streamVolume|Muted):[ \t]*([0-9]+|true|false)[ \t]*\r?$`)
+
+func (c *Client) readVolume(reply []byte, out Result) error {
+	if strings.TrimSpace(string(reply)) == "" {
+		data, err := c.run("shell", musicDump)
+		if err != nil {
+			return err
+		}
+		fields := map[string]string{}
+		for _, m := range musicField.FindAllStringSubmatch(string(data), -1) {
+			fields[m[1]] = m[2]
+		}
+		err = volumeValues([]string{fields["streamVolume"], fields["Min"], fields["Max"]}, out)
+		if err == nil && (fields["Muted"] == "true" || fields["Muted"] == "false") {
+			out["volume"].(Result)["muted"] = fields["Muted"] == "true"
+		}
+		return err
+	}
+	m := volumeReport.FindStringSubmatch(string(reply))
 	if m == nil {
 		return errors.New("volume unknown")
 	}
+	return volumeValues(m[1:], out)
+}
+
+func volumeValues(fields []string, out Result) error {
 	var values [3]int
-	for i, v := range m[1:] {
-		n, err := strconv.ParseUint(string(v), 10, 31)
+	for i, v := range fields {
+		n, err := strconv.ParseUint(v, 10, 31)
 		if err != nil {
 			return errors.New("invalid volume report")
 		}
@@ -50,7 +75,7 @@ func (c *Client) readControl(cmd string, out Result) error {
 		if err != nil {
 			return err
 		}
-		return readVolume(reply, out)
+		return c.readVolume(reply, out)
 	}
 	reply, err := c.run("shell", "dumpsys power")
 	if err != nil {
