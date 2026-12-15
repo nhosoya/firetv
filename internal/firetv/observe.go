@@ -124,7 +124,7 @@ func (c *Client) readStatus(out Result) error {
 	return err
 }
 
-// observeScreen provides evidence for a caller. It never interprets pixels or sends input.
+// observeScreen provides evidence for a caller. It never sends input.
 func (c *Client) observeScreen(out Result) error {
 	obs := Result{"method": "unavailable", "text_available": false, "focus_available": false}
 	out["observation"] = obs
@@ -158,13 +158,13 @@ func (c *Client) observeScreen(out Result) error {
 		}
 	}
 
-	img, err := c.screenshot()
+	img, err := c.capture(true)
 	if err == nil {
 		obs["method"], obs["image"] = "screenshot", img
 		return nil
 	}
 	obs["image_error"] = err.Error()
-	if obs["text_available"] == true || obs["focus_available"] == true {
+	if obs["text_available"] == true || (obs["focus_available"] == true && !errors.Is(err, errUniform)) {
 		obs["method"] = "ui"
 		return nil
 	}

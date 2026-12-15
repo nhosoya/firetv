@@ -62,7 +62,7 @@ firetv observe --timings
 
 Check `observation.method`. For `ui`, read `observation.ui`. For `screenshot`, open the local PNG at `observation.image.path` with a vision-capable agent. The CLI does not perform OCR or upload images. Delete the file after use. Use `firetv ui` if screenshots must never be taken.
 
-Stop on `standby`, `unavailable`, or an ambiguous selection. End the sequence at `observe` if an agent needs to decide what happens next. The CLI will otherwise continue automatically after a successful step.
+A solid-color PNG produces `image_error: uniform_image`. For an unlabeled button, `focus.text_source: descendant` indicates that its label came from a child element. Stop on `standby`, `unavailable`, or an ambiguous selection. End the sequence at `observe` if an agent needs to decide what happens next. The CLI will otherwise continue automatically after a successful step.
 
 ## Send commands
 
@@ -72,6 +72,20 @@ The following examples change the TV screen. Run them individually when the TV i
 firetv home --after app
 firetv launch youtube --wait 2 --after status
 ```
+
+### Launch apps and open links
+
+Use `firetv launch ALIAS` with `youtube`, `netflix`, `primevideo`, `tver`, `hulu`, `abema`, `silk`, `nordvpn`, `recordings` or `live`. The same aliases work with `wait-app` and `assert-app`. Availability depends on the device.
+
+Check whether the installed app handles a link without opening it. These sample IDs are placeholders.
+
+```sh
+firetv resolve youtube:abcDEF_1-23
+firetv resolve netflix:12345678
+firetv resolve netflix:watch:12345678
+```
+
+Replace `resolve` with `open` and use a real ID to send the link. **YouTube and Netflix watch links may start playback.** A Netflix title link targets the details page. A matching handler cannot guarantee that the app will load a specific video. Profile selection or sign-in may still be required.
 
 ### Run a sequence
 

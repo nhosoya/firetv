@@ -123,3 +123,32 @@ func TestConditionObservationReuse(t *testing.T) {
 		}
 	}
 }
+
+func TestContainerFocus(t *testing.T) {
+	for _, tc := range []struct{ children, want string }{
+		{`<node><node text="Demo"/></node>`, "Demo"},
+		{`<node content-desc="Demo"/>`, "Demo"},
+		{`<node text="Demo"/><node text="Other"/>`, ""},
+		{`<node clickable="true" text="Demo"/>`, ""},
+		{`<node password="true"><node text="Demo"/></node>`, ""},
+		{`<node visible-to-user="false"><node text="Demo"/></node>`, ""},
+	} {
+		xml := `<hierarchy><node resource-id="p:id/action" clickable="true" focused="true">` + tc.children + `</node><node text="Sibling"/></hierarchy>`
+		ui, err := parseUI([]byte(xml))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := ui["focus"].(Result)
+		if f["id"] != "action" || f["text"] != tc.want || (tc.want != "" && f["text_source"] != "descendant") {
+			t.Fatal(f)
+		}
+		c := observer(t, uiProbe, xml)
+		op, err := parseCondition("assert-focus", "Demo")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.checkCondition(op, time.Second, Result{}); (err == nil) != (tc.want != "") {
+			t.Fatal(tc, err)
+		}
+	}
+}

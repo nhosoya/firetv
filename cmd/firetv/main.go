@@ -27,7 +27,9 @@ const usage = `Usage: firetv [options] COMMAND [ARG] [options]
   play_pause | stop | rewind | fast_forward | previous | next | skip_backward | skip_forward
   tv | terrestrial | bs | cs | guide | channel 1..12 | channel_up | channel_down
   input | hdmi 1..4 | menu | info | data | captions | audio_track | blue | red | green | yellow
-  launch youtube|netflix|recordings|live | search QUERY
+  launch youtube|netflix|primevideo|tver|hulu|abema|silk|nordvpn|recordings|live
+  search QUERY | resolve youtube:VIDEO_ID|netflix:TITLE_ID|netflix:watch:VIDEO_ID
+  open youtube:VIDEO_ID|netflix:TITLE_ID|netflix:watch:VIDEO_ID (may start playback)
   --target IPv4:port (FIRETV_TARGET)    --json (default)
   --timings (ADB and total elapsed milliseconds)
   --after none|app|media|focus|broadcast|overview|observe|status|ui|screenshot|inspect (default status, power changes: none)

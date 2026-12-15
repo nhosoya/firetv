@@ -62,7 +62,7 @@ firetv observe --timings
 
 `observation.method` が `ui` なら `observation.ui` を読みます。`screenshot` なら画像を扱えるAIで `observation.image.path` のローカルPNGを開いてください。CLIはOCRや画像の外部送信を行いません。使用後は画像を削除してください。画像を撮りたくない場合は `firetv ui` を使います。
 
-`standby`、`unavailable`、選択先が不明な場合は操作を止めてください。AIが次の操作を判断する場合は `observe` を最後の手順にします。後続の手順があると、観測成功時に自動で実行されます。
+単色画像は `image_error: uniform_image` で区別します。文字のないボタンで子要素からラベルを補った場合は `focus.text_source: descendant` を返します。`standby`、`unavailable`、選択先が不明な場合は操作を止めてください。AIが次の操作を判断する場合は `observe` を最後の手順にします。後続の手順があると、観測成功時に自動で実行されます。
 
 ## リモコン操作
 
@@ -72,6 +72,20 @@ firetv observe --timings
 firetv home --after app
 firetv launch youtube --wait 2 --after status
 ```
+
+### アプリの起動とディープリンク
+
+`firetv launch ALIAS` には `youtube`、`netflix`、`primevideo`、`tver`、`hulu`、`abema`、`silk`、`nordvpn`、`recordings`、`live` が使えます。`wait-app` と `assert-app` でも共通です。起動できるアプリは機種によって異なります。
+
+次の例はアプリを開かずに、端末がリンクの処理先を見つけられるか確認します。IDは架空です。
+
+```sh
+firetv resolve youtube:abcDEF_1-23
+firetv resolve netflix:12345678
+firetv resolve netflix:watch:12345678
+```
+
+実際のIDを指定し、`resolve` を `open` に替えるとリンクを送信します。**YouTubeとNetflixのwatchリンクは再生が始まる可能性があります。** Netflixの通常の作品IDは詳細ページを指定します。処理先が見つかっても作品表示は保証されず、プロフィール選択やログインを求められる場合があります。
 
 ### 複数の操作を一括実行する
 

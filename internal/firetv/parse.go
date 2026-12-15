@@ -19,6 +19,29 @@ func parseUI(data []byte) (Result, error) {
 	return scanUI(data, nil)
 }
 
+type uiFrame struct {
+	hidden, clickable, focused, ambiguous bool
+	id, label, child                      string
+	detail                                Result
+}
+
+// Do not borrow a label from another button or choose between distinct labels.
+func (p *uiFrame) addChild(f uiFrame) {
+	if f.clickable || f.focused || f.ambiguous {
+		p.ambiguous = true
+		return
+	}
+	for _, candidate := range []string{f.label, f.child} {
+		if candidate == "" {
+			continue
+		}
+		if p.child != "" && p.child != candidate {
+			p.ambiguous = true
+		}
+		p.child = candidate
+	}
+}
+
 // Visit full labels before the JSON size limits are applied.
 func scanUI(data []byte, visit func(id, label string, focused bool)) (Result, error) {
 	start, end := bytes.Index(data, []byte("<hierarchy")), bytes.Index(data, []byte("</hierarchy>"))
@@ -30,6 +53,7 @@ func scanUI(data []byte, visit func(id, label string, focused bool)) (Result, er
 	labels := []Result{}
 	v := vieraUI{map[int]Result{}, map[string]string{}}
 	count := 0
+	var stack []uiFrame
 	for {
 		token, err := decoder.Token()
 		if err == io.EOF {
@@ -37,6 +61,28 @@ func scanUI(data []byte, visit func(id, label string, focused bool)) (Result, er
 		}
 		if err != nil {
 			return nil, err
+		}
+		if end, ok := token.(xml.EndElement); ok && end.Name.Local == "node" {
+			f := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if f.hidden {
+				continue
+			}
+			if f.focused {
+				if f.label == "" && f.clickable && !f.ambiguous && f.child != "" {
+					f.label = f.child
+					f.detail["text"] = prefix(f.label, 300)
+					f.detail["text_source"] = "descendant"
+				}
+				ui["focus"] = f.detail
+				if visit != nil {
+					visit(f.id, f.label, true)
+				}
+			}
+			if len(stack) > 0 {
+				stack[len(stack)-1].addChild(f)
+			}
+			continue
 		}
 		node, ok := token.(xml.StartElement)
 		if !ok || node.Name.Local != "node" {
@@ -52,7 +98,8 @@ func scanUI(data []byte, visit func(id, label string, focused bool)) (Result, er
 			}
 		}
 		count++
-		if a["password"] == "true" || (visit != nil && a["visible-to-user"] == "false") {
+		if a["password"] == "true" || a["visible-to-user"] == "false" || (len(stack) > 0 && stack[len(stack)-1].hidden) {
+			stack = append(stack, uiFrame{hidden: true})
 			continue
 		}
 		id := a["resource-id"]
@@ -61,14 +108,13 @@ func scanUI(data []byte, visit func(id, label string, focused bool)) (Result, er
 		if label == "" {
 			label = a["content-desc"]
 		}
-		if visit != nil {
-			visit(id, label, a["focused"] == "true")
+		focused := a["focused"] == "true"
+		if visit != nil && !focused {
+			visit(id, label, false)
 		}
 		selected := a["selected"] == "true"
 		detail := Result{"id": id, "text": prefix(label, 300), "bounds": a["bounds"], "selected": selected}
-		if a["focused"] == "true" {
-			ui["focus"] = detail
-		}
+		stack = append(stack, uiFrame{clickable: a["clickable"] == "true", focused: focused, id: id, label: label, detail: detail})
 		if label != "" {
 			if len(labels) < 80 {
 				labels = append(labels, detail)

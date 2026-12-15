@@ -29,8 +29,14 @@ var keys = map[string]int{
 }
 
 var apps = map[string]string{
-	"youtube": "com.amazon.firetv.youtube/dev.cobalt.app.MainActivity",
-	"netflix": "com.netflix.ninja/.MainActivity",
+	"youtube":    "com.amazon.firetv.youtube/dev.cobalt.app.MainActivity",
+	"netflix":    "com.netflix.ninja/.MainActivity",
+	"primevideo": "com.amazon.firebat/com.amazon.pyrocore.IgnitionActivity",
+	"tver":       "jp.co.tver.tvapp/.tver.ui.splash.TVerSplashActivity",
+	"hulu":       "jp.happyon.android/.HomeActivity",
+	"abema":      "tv.abema/.components.activity.LauncherActivity",
+	"silk":       "com.amazon.cloud9/.browsing.BrowserActivity",
+	"nordvpn":    "com.nordvpn.android/.tv.MainActivity",
 }
 
 func aliases() map[string]string {
@@ -45,7 +51,7 @@ func Known(cmd string) bool {
 	}
 	_, ok := keys[cmd]
 	switch cmd {
-	case "power", "volume", "connect", "apps", "launch", "search", "channel", "hdmi":
+	case "power", "volume", "connect", "apps", "launch", "search", "channel", "hdmi", "open", "resolve":
 		return true
 	}
 	return ok
@@ -94,7 +100,9 @@ func action(cmd, arg string) (string, error) {
 const foreground = "dumpsys window | grep mCurrentFocus; dumpsys activity activities | grep mResumedActivity"
 const dumpsys = foreground + "; dumpsys media_session"
 
-func (c *Client) screenshot() (Result, error) {
+func (c *Client) screenshot() (Result, error) { return c.capture(false) }
+
+func (c *Client) capture(requireContent bool) (Result, error) {
 	data, err := c.run("exec-out", "screencap", "-p")
 	if err != nil {
 		return nil, err
@@ -104,6 +112,11 @@ func (c *Client) screenshot() (Result, error) {
 	}
 	if !bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")) || !bytes.HasSuffix(data, []byte("IEND\xaeB\x60\x82")) {
 		return nil, errors.New("invalid_png")
+	}
+	if requireContent {
+		if err := checkScreenPNG(data); err != nil {
+			return nil, err
+		}
 	}
 	f, err := os.CreateTemp("", "viera-*.png")
 	if err != nil {
@@ -177,8 +190,9 @@ func (c *Client) Execute(cmd string, args []string, after string, wait time.Dura
 	}
 	time.Sleep(wait)
 	err = c.observe(after, out)
-	if cmd == "launch" && after != "focus" && after != "broadcast" && after != "media" {
-		pkg, _, _ := strings.Cut(aliases()[op.arg], "/")
+	if (cmd == "launch" || cmd == "open") && after != "focus" && after != "broadcast" && after != "media" {
+		alias, _, _ := strings.Cut(op.arg, ":")
+		pkg, _, _ := strings.Cut(aliases()[alias], "/")
 		out["foreground_matches"] = out["package"] == pkg
 	}
 	return err
@@ -186,10 +200,14 @@ func (c *Client) Execute(cmd string, args []string, after string, wait time.Dura
 
 type step struct {
 	cmd, arg, request, condition string
+	intent                       string
 	delay                        time.Duration
 }
 
 func prepare(cmd string, args []string) (step, error) {
+	if cmd == "open" || cmd == "resolve" {
+		return prepareLink(cmd, args)
+	}
 	if !Known(cmd) {
 		return step{}, errors.New("unknown command")
 	}
@@ -227,6 +245,11 @@ func (c *Client) start(out Result) error {
 
 func (c *Client) perform(op step, out Result) error {
 	cmd := op.cmd
+	if cmd == "open" || cmd == "resolve" {
+		if err := c.resolveLink(op, out); err != nil || cmd == "resolve" {
+			return err
+		}
+	}
 	if (cmd == "volume" || cmd == "power") && op.request == "" {
 		return c.readControl(cmd, out)
 	}

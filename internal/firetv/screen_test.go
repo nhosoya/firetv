@@ -3,6 +3,7 @@ package firetv
 import (
 	"bytes"
 	"image"
+	"image/color"
 	"image/png"
 	"os"
 	"testing"
@@ -47,7 +48,9 @@ func TestObserveStructured(t *testing.T) {
 func TestObserveScreenshot(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	var data bytes.Buffer
-	if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(1, 1, color.White)
+	if err := png.Encode(&data, img); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
@@ -107,5 +110,36 @@ func TestObserveStandbyAndMismatch(t *testing.T) {
 	out = Result{}
 	if err := c.observe("observe", out); err == nil || out["warning"] == nil || out["app"] != "live" {
 		t.Fatal(out, err)
+	}
+}
+
+func TestObserveUniform(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	img := image.NewGray(image.Rect(0, 0, 4, 3))
+	for i := range img.Pix {
+		img.Pix[i] = 17
+	}
+	var data bytes.Buffer
+	if err := png.Encode(&data, img); err != nil {
+		t.Fatal(err)
+	}
+	for _, xml := range []string{anonymous, `<hierarchy><node focused="true" resource-id="container"/></hierarchy>`, `<hierarchy><node text="Menu"/></hierarchy>`} {
+		c := observer(t, screenStatus, appWindow, uiProbe, xml, screenCapture, data.String())
+		out := Result{}
+		err := c.observe("observe", out)
+		obs := out["observation"].(Result)
+		if obs["image_error"] != "uniform_image" || obs["image"] != nil {
+			t.Fatal(out)
+		}
+		if obs["text_available"] == true {
+			if err != nil || obs["method"] != "ui" {
+				t.Fatal(out, err)
+			}
+		} else if err == nil || obs["method"] != "unavailable" {
+			t.Fatal(out, err)
+		}
+	}
+	if files, err := os.ReadDir(os.Getenv("TMPDIR")); err != nil || len(files) != 0 {
+		t.Fatal(files, err)
 	}
 }

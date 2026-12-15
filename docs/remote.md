@@ -39,7 +39,8 @@ ADB欄の数字は `adb -s <target> shell input keyevent <数字>` の末尾。�
 | 23 | 再生・一時停止 / 停止 | `play_pause` / `stop` | 85 / 86 | 未検証 |
 | 23 | 1.3倍 / 30秒送り | — | — | メーカー固有・非対応。固定倍率や秒数は保証できない |
 | 24 | Netflix / YouTube | `launch netflix` / `launch youtube` | `am start -n` と下記の別名 | Netflix直接起動は実機確認済み。YouTube Kidsの操作は確認済み、起動先は環境依存 |
-| 24 | Prime Video、TVer、U-NEXT、Hulu、ABEMA、Disney+ | — | — | 非対応。対象機の起動先が未特定 |
+| 24 | Prime Video、TVer、Hulu、ABEMA | `launch primevideo` / `launch tver` / `launch hulu` / `launch abema` | `am start -n` | 実機でActivity起動確認済み。サービスの利用可否は別 |
+| 24 | U-NEXT、Disney+ | — | — | 現行CLIの起動別名なし |
 
 ## 専用ボタン以外の操作
 

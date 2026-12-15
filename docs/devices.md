@@ -118,3 +118,15 @@ TV-55Z95A上の起動用ActivityをADBから直接開き、`observe --timings` �
 | NordVPN | 11秒 | screenshot | 27 | 4.85秒 | フォーカスは文字のない親要素。ボタン名は子要素に存在 |
 
 `method: screenshot` はPNGの取得成功を示す。画面の内容が判別できるとは限らない。画像が単色の場合は決定キーなどの操作に進まない。
+
+### 起動用Activityとディープリンクの照会
+
+TV-55Z95Aで `apps` の10個の別名すべてについて、対応Activityの登録を確認した。YouTube（25.50.r1.v197.0）とNetflix（13.2.5）では以下の公開HTTPSリンクを、対象パッケージに限定したVIEW Intentとして照会した。
+
+| CLIの引数形式 | 端末が返したActivity |
+|---|---|
+| `youtube:VIDEO_ID` | `com.amazon.firetv.youtube/dev.cobalt.app.MainActivity` |
+| `netflix:TITLE_ID` | `com.netflix.ninja/.MainActivity` |
+| `netflix:watch:VIDEO_ID` | `com.netflix.ninja/.MainActivity` |
+
+実機確認は `resolve` まで。コンテンツIDはダミーで、リンクの送信、作品表示、再生は未検証。単色PNGの検出とフォーカス中の親要素へのラベル補完は、先の実機調査を基に合成データで検証した。

@@ -37,7 +37,9 @@
 | blue / red / green / yellow | 画面に応じたカラーキー。操作先を確認する |
 | play_pause / stop / rewind / fast_forward | 再生一時停止切換・停止・早戻し・早送り |
 | previous / next / skip_backward / skip_forward | 前後の項目・時間スキップ。秒数はアプリ依存 |
-| launch youtube / netflix / recordings / live | 指定した別名のアプリのみ起動 |
+| launch ALIAS | youtube、netflix、primevideo、tver、hulu、abema、silk、nordvpn、recordings、live のいずれかを起動 |
+| resolve SERVICE:ID | 指定URLをアプリで開けるか、端末の登録情報を問い合わせる。アプリは起動しない |
+| open SERVICE:ID | リンクの処理先を確認し、対象アプリにVIEW Intentを送る。再生が始まる場合がある |
 | search '検索語' | YouTube検索URIの試行。プロフィール選択以降は未検証 |
 
 操作後は既定で status。--after none / app / media / focus / broadcast / overview / observe / status / ui / screenshot / inspect で変更できる。--wait は操作後の待機秒数（既定0.8、0〜30）。--timeout は各ADB呼び出しの上限秒数（既定15、最大120）。複数回分の合計はこれを超える。設定は --target または FIRETV_TARGET に所有する対象テレビのプライベートIPv4:ポートを指定する。ADBは FIRETV_ADB でパス変更可。対象を探索しない。IP再割当て時には接続先を確認する。
@@ -59,6 +61,32 @@ ui.recordings は表示範囲のみ。date はテレビ表示どおりで年な�
 | delivery / foreground_matches | 送信結果（sent、rejected、unknown）と起動後の前面一致。--after none では一致確認を行わない |
 
 ヘルプはstdout、構文エラーはstderr。実行失敗時もstdoutのJSONを読む。status取得失敗は常に終了値1。inspectはstatusに加えてUIと画像のいずれかがあれば成功する。--after none は操作後の待機も省略する。
+
+## アプリ起動とディープリンク
+
+`launch` は登録済みのActivityを直接起動する。アプリの種類・バージョンによって起動先は異なる。`apps` の aliases はCLIが知っている別名で、対象端末へのインストールを保証しない。
+
+`resolve` と `open` は次の形式だけを受け付ける。例のIDは架空で、作品の存在確認には使えない。
+
+| 引数 | Androidに渡すURL |
+|---|---|
+| `youtube:abcDEF_1-23` | `https://www.youtube.com/watch?v=abcDEF_1-23` |
+| `netflix:12345678` | `https://www.netflix.com/title/12345678` |
+| `netflix:watch:12345678` | `https://www.netflix.com/watch/12345678` |
+
+YouTubeは英数字とハイフン、アンダースコアからなる11文字。Netflixは先頭が0でない1〜12桁の数字。URLや任意のシェル引数は指定できない。
+
+```sh
+./bin/firetv resolve youtube:abcDEF_1-23
+./bin/firetv resolve netflix:12345678
+./bin/firetv resolve netflix:watch:12345678
+./bin/firetv sequence open:youtube:abcDEF_1-23 wait-app:youtube --dry-run
+```
+
+- `resolve` はADBで `cmd package resolve-activity --brief` を実行し、対象アプリに限定した `android.intent.action.VIEW` の処理先を返す。正常時は resolved と component を確認する。該当なしや別パッケージの場合は終了値1で停止する。
+- `open` は同じ照会に成功した場合のみ `am start` を1回実行する。ブラウザへの切り替えや決定キーの自動送信はしない。sequence の事前検証は構文だけで、端末への問い合わせはその手順の実行時に行う。
+- `open netflix:12345678` は作品ページ、`open netflix:watch:12345678` は再生用リンク。YouTubeでも再生が始まる可能性がある。プロフィール選択、ログイン、視聴制限などはアプリ側の動作に従う。
+- resolved はリンクの登録、delivery は送信、foreground_matches は前面アプリの一致を示す。作品の表示や再生を保証しない。対象機での[確認範囲](devices.md)を参照。
 
 ## 電源と音量
 
@@ -128,6 +156,7 @@ ui.recordings は表示範囲のみ。date はテレビ表示どおりで年な�
 
 - text_available はラベルの有無、focus_available はテキストかIDがあるフォーカス要素の有無。どちらもUI由来で、画像に写っている内容は判定しない。
 - 両方が真、または録画行・放送バナー・再生パネルの情報がある場合は画像を撮らない。それ以外は画像を1回だけ試みる。失敗してもラベルか識別可能なフォーカスがあれば ui を返す。個別の取得失敗は observation.ui_error と observation.image_error を参照する。
+- observe は単色のPNGを保存せず、image_error に uniform_image を返す。文字があれば ui に切り替え、文字もなければ unavailable で停止する。明示的な screenshot と inspect は従来どおりPNGを保存する。
 - 画像は所有者のみ読み書きできる一時ファイル。黒い画像や一部しか映らない画像もあり得る。撮影を避けるには ui、常に両方を試すには inspect を使う。CLIはOCRを行わず、画像を外部送信しない。
 - `--after observe` を指定した sequence では final.observation を確認する。最後の手順に observe を置いて結果を再利用した場合は final_step が指す手順の observation を読む。画面が変わる可能性があるため、選択先が不明なら決定しない。
 
@@ -137,7 +166,7 @@ ui.recordings は表示範囲のみ。date はテレビ表示どおりで年な�
 
 | 待機 | 1回の確認 | 一致条件 |
 |---|---|---|
-| `wait-app:live` | `assert-app:live` | 前面のパッケージが起動用別名と一致。別名は youtube、netflix、live、recordings |
+| `wait-app:live` | `assert-app:live` | 前面のパッケージが起動用別名と一致。別名は launch と共通 |
 | `wait-text:録画一覧` | `assert-text:録画一覧` | UIのいずれかの要素のラベルが完全一致 |
 | `wait-focus:キッズ` | `assert-focus:キッズ` | フォーカス中の要素のラベルが完全一致 |
 | `wait-focus-id:rec_list_focus` | `assert-focus-id:rec_list_focus` | フォーカス中の要素の resource-id の末尾が完全一致 |
@@ -151,6 +180,7 @@ ui.recordings は表示範囲のみ。date はテレビ表示どおりで年な�
 ```
 
 - ラベルは text、空なら content-desc を使う。大文字・小文字や空白を区別する。空白を含む場合は `'assert-focus:My Profile'` のように手順全体を引用する。条件の値は空白だけの文字列を除く1〜300文字。正規表現やシェルとして解釈しない。
+- クリック可能なフォーカス要素に文字がなく、子孫に異なるラベルが1種類だけあれば focus.text に採用し、text_source に descendant を返す。別のクリック可能な要素やフォーカスを含む場合は推定しない。focus の文字列条件にも同じ規則を使う。
 - UIの照合は出力の80件・300文字の切り詰め前に行う。パスワード属性のある要素と明示的に非表示の要素は除外する。フォーカス判定は focused が1件の場合のみ成功する。録画一覧のフォーカスIDだけでは選択した番組を特定できない。
 - 各条件は新しく観測する。待機中は不一致の観測が終わってから200ms後に再確認する。`--timeout` は条件ごとの期限（既定15秒）で、ADBの実行時間も含む。UI取得には1回数秒かかることがある。末尾のアプリ判定に `--after app`、UI判定に `--after focus` を指定した場合は最後の観測を再利用する。
 - JSONの各条件手順には matched、attempts、duration_ms と、取得できた前面アプリまたは UI の ui_package、focus、count が入る。失敗時の reason は mismatch（不一致）、timeout（期限切れ）、observation_error（通信・解析失敗）。失敗時は終了値1で停止し、後続操作と最終観測を省略する。操作は再送しない。
