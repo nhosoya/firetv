@@ -8,6 +8,38 @@ Goの単一バイナリから外部の `adb` を呼び出します。テレビ�
 
 ## インストール
 
+### ビルド済みバイナリを使う
+
+GoやGitは不要です。GitHubにサインインして [main のCI実行一覧](https://github.com/nhosoya/firetv-cli/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush) を開き、最新のUbuntuジョブが成功した実行を選びます。**Artifacts** から **firetv-binaries** をダウンロードし、ZIPを展開してそのフォルダに移動してください。
+
+認証済みのGitHub CLIでも取得できます。`RUN_ID` は選んだ実行のURLにある `/runs/` 直後の数字です。
+
+```sh
+gh run download RUN_ID -R nhosoya/firetv-cli -n firetv-binaries -D firetv-binaries
+cd firetv-binaries
+```
+
+すべてのファイルのチェックサムが一致することを確認してください。以下はApple Silicon Macの例です。他の環境では `install` のファイル名を表から選びます。Linuxでは `shasum` の代わりに `sha256sum -c SHA256SUMS` も使えます。
+
+| 環境（`uname -sm`） | ファイル |
+|---|---|
+| macOS (`Darwin arm64`) | `firetv-darwin-arm64` |
+| macOS (`Darwin x86_64`) | `firetv-darwin-amd64` |
+| Linux (`Linux x86_64`) | `firetv-linux-amd64` |
+| Linux (`Linux aarch64`) | `firetv-linux-arm64` |
+
+```sh
+shasum -a 256 -c SHA256SUMS
+mkdir -p "$HOME/.local/bin"
+install -m 755 firetv-darwin-arm64 "$HOME/.local/bin/firetv"
+export PATH="$HOME/.local/bin:$PATH"
+firetv --help
+```
+
+次回以降も使うにはシェルの起動ファイルに上の `export` 行を追加します。CIの成果物には保存期限があります。macOS用バイナリはAppleの公証を受けていません。実行が制限される場合はソースからビルドしてください。
+
+### ソースからビルドする
+
 macOSまたはLinuxでGitと[必要なバージョンのGo](go.mod)を用意し、ソースからビルドします。
 
 ```sh
@@ -19,14 +51,6 @@ firetv --help
 ```
 
 このPATH設定は現在のシェルで有効です。常用する場合は `go install ./cmd/firetv` を実行し、Goのバイナリのインストール先をPATHに追加してください。miseを使う場合は[開発手順](#開発手順)を参照してください。
-
-## テレビに接続せずに試す
-
-```sh
-firetv sequence home right:3 --after focus --dry-run
-```
-
-全手順を検証し、ホーム1回と右方向3回の計4手順をJSONで表示します。ADBも接続先の設定も不要です。実際に操作するときだけ `--dry-run` を外してください。
 
 ## テレビに接続する
 
@@ -58,13 +82,26 @@ UIや画像の取得には数秒かかることがあります。`--timings` で
 
 **Panasonic VIERA** では `firetv broadcast` で選局直後の番組バナーを読み取れます。バナーが見つからないときは `null` です。録画一覧では `firetv ui` で表示範囲の行を取得できます。地上波や録画一覧で画像が空になる場合は、inspectの `ui` と `image_error` を確認してください。
 
-## リモコン操作と一括実行
+## リモコン操作
 
 以下は実際にテレビの画面を変えます。操作できる時間に、必要なものだけ実行してください。
 
 ```sh
 firetv home --after app
 firetv launch youtube --wait 2 --after status
+```
+
+### 複数の操作を一括実行する
+
+```sh
+firetv sequence home right:3 --after focus --dry-run
+```
+
+全手順を検証し、ホーム1回と右方向3回の計4手順をJSONで表示します。ADBも接続先の設定も不要です。実際に操作するときだけ `--dry-run` を外してください。
+
+次の例は実際に操作を送ります。
+
+```sh
 firetv sequence launch:youtube wait-app:youtube wait:1 --after focus
 firetv sequence right:2 left --interval 0.3 --after ui
 ```

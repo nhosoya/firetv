@@ -8,6 +8,38 @@ The CLI is a single Go binary that calls `adb`. It requires no companion app on 
 
 ## Install
 
+### Use a prebuilt binary
+
+Sign in to GitHub and open the [CI runs for main](https://github.com/nhosoya/firetv-cli/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush). Choose the latest run with a successful Ubuntu job. Download **firetv-binaries** under **Artifacts**, unzip it, and open a terminal in the extracted directory. You don't need Go or Git.
+
+Alternatively, use the authenticated GitHub CLI. Replace `RUN_ID` with the number after `/runs/` in the run URL.
+
+```sh
+gh run download RUN_ID -R nhosoya/firetv-cli -n firetv-binaries -D firetv-binaries
+cd firetv-binaries
+```
+
+Verify that all checksums pass before installing. The example uses an Apple Silicon Mac. Substitute the filename for your system in the `install` command. On Linux you can also run `sha256sum -c SHA256SUMS` to verify the files.
+
+| System (`uname -sm`) | File |
+|---|---|
+| macOS (`Darwin arm64`) | `firetv-darwin-arm64` |
+| macOS (`Darwin x86_64`) | `firetv-darwin-amd64` |
+| Linux (`Linux x86_64`) | `firetv-linux-amd64` |
+| Linux (`Linux aarch64`) | `firetv-linux-arm64` |
+
+```sh
+shasum -a 256 -c SHA256SUMS
+mkdir -p "$HOME/.local/bin"
+install -m 755 firetv-darwin-arm64 "$HOME/.local/bin/firetv"
+export PATH="$HOME/.local/bin:$PATH"
+firetv --help
+```
+
+Add the `export` line to your shell profile to keep the command on PATH. CI artifacts expire. The macOS binaries are not notarized by Apple. If macOS blocks execution, build from source.
+
+### Build from source
+
 With Git and [Go](go.mod) installed, build from source on macOS or Linux.
 
 ```sh
@@ -19,14 +51,6 @@ firetv --help
 ```
 
 The PATH change lasts for this shell. For a persistent install, run `go install ./cmd/firetv` and add your Go binary directory to PATH. If you use mise, see [Development](#development).
-
-## Preview a sequence offline
-
-```sh
-firetv sequence home right:3 --after focus --dry-run
-```
-
-This validates the entire sequence and prints four planned steps, Home followed by three Right presses. It works without ADB or a target. Remove `--dry-run` only when you intend to control the TV.
 
 ## Connect to your TV
 
@@ -42,7 +66,7 @@ firetv app
 
 The CLI checks the connection before each command and never scans the network. Use `--target` to override the target for one invocation. Set `FIRETV_ADB` to an executable path to override the default lookup in `/opt/homebrew/bin/adb` and PATH.
 
-## Choose what to read
+## Check the current state
 
 | Command | Result |
 |---|---|
@@ -65,6 +89,19 @@ The following examples change the TV screen. Run them individually when the TV i
 ```sh
 firetv home --after app
 firetv launch youtube --wait 2 --after status
+```
+
+### Run a sequence
+
+```sh
+firetv sequence home right:3 --after focus --dry-run
+```
+
+This validates the entire sequence and prints four planned steps, Home followed by three Right presses. It works without ADB or a target. Remove `--dry-run` only when you intend to control the TV.
+
+These examples send commands to the TV.
+
+```sh
 firetv sequence launch:youtube wait-app:youtube wait:1 --after focus
 firetv sequence right:2 left --interval 0.3 --after ui
 ```
