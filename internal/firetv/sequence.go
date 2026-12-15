@@ -150,9 +150,20 @@ func covers(last, after string, result Result) bool {
 		return true
 	}
 	switch last {
-	case "status", "ui", "screenshot", "inspect", "overview":
+	case "status", "ui", "screenshot", "inspect", "overview", "observe":
 		if after == "app" || after == "status" {
 			return true
+		}
+	}
+	if last == "observe" {
+		obs, _ := result["observation"].(Result)
+		switch after {
+		case "ui", "focus", "broadcast":
+			return obs["ui"] != nil
+		case "screenshot":
+			return obs["image"] != nil
+		case "inspect":
+			return obs["ui"] != nil && obs["image"] != nil
 		}
 	}
 	if (last == "ui" || last == "inspect") && result["ui"] != nil && (after == "broadcast" || after == "focus") {

@@ -53,7 +53,7 @@ func Known(cmd string) bool {
 
 func Level(s string) bool {
 	switch s {
-	case "none", "app", "media", "focus", "broadcast", "overview", "status", "ui", "screenshot", "inspect":
+	case "none", "app", "media", "focus", "broadcast", "overview", "observe", "status", "ui", "screenshot", "inspect":
 		return true
 	}
 	return false
@@ -121,6 +121,8 @@ func (c *Client) observe(level string, out Result) error {
 	switch level {
 	case "app", "media", "focus", "broadcast":
 		return c.selective(level, out)
+	case "observe":
+		return c.observeScreen(out)
 	case "overview":
 		return c.overview(out)
 	}
@@ -140,15 +142,7 @@ func (c *Client) observe(level string, out Result) error {
 			out["image"] = img
 		}
 	}
-	raw, err := c.run("shell", dumpsys)
-	if err == nil {
-		var state Result
-		state, err = c.state(string(raw), true)
-		maps.Copy(out, state)
-	}
-	if err != nil {
-		out["status_error"] = err.Error()
-	}
+	err := c.readStatus(out)
 	if ui, ok := out["ui"].(Result); ok && ui["package"] != out["package"] {
 		out["warning"] = "foreground mismatch; refresh before action"
 	}

@@ -73,3 +73,7 @@ func (v vieraUI) fill(ui Result) {
 	}
 	ui["player"] = player
 }
+
+func structuredUI(ui Result) bool {
+	return len(ui["recordings"].([]Result)) > 0 || len(ui["broadcast"].(Result)) > 0 || len(ui["player"].(Result)) > 0
+}

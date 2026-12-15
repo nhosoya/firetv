@@ -24,6 +24,7 @@
 | apps | 全パッケージと直接起動の別名 |
 | ui | XMLからフォーカス、ラベル、放送バナー、録画行、再生情報とstatusを取得 |
 | screenshot | Macの一時PNGのパスとstatus。0バイトは画像なし |
+| observe | UIを優先し、情報が足りないときだけ画像を取得する |
 | inspect | ui、screenshot、statusを順に1度ずつ取得 |
 | home / back / up / down / left / right / select | ホーム、戻る、十字キー、決定 |
 | play / pause | 再生・一時停止の個別キー。アプリにより非対応 |
@@ -39,7 +40,7 @@
 | launch youtube / netflix / recordings / live | 指定した別名のアプリのみ起動 |
 | search '検索語' | YouTube検索URIの試行。プロフィール選択以降は未検証 |
 
-操作後は既定で status。--after none / app / media / focus / broadcast / overview / status / ui / screenshot / inspect で変更できる。--wait は操作後の待機秒数（既定0.8、0〜30）。--timeout は各ADB呼び出しの上限秒数（既定15、最大120）。複数回分の合計はこれを超える。設定は --target または FIRETV_TARGET に所有する対象テレビのプライベートIPv4:ポートを指定する。ADBは FIRETV_ADB でパス変更可。対象を探索しない。IP再割当て時には接続先を確認する。
+操作後は既定で status。--after none / app / media / focus / broadcast / overview / observe / status / ui / screenshot / inspect で変更できる。--wait は操作後の待機秒数（既定0.8、0〜30）。--timeout は各ADB呼び出しの上限秒数（既定15、最大120）。複数回分の合計はこれを超える。設定は --target または FIRETV_TARGET に所有する対象テレビのプライベートIPv4:ポートを指定する。ADBは FIRETV_ADB でパス変更可。対象を探索しない。IP再割当て時には接続先を確認する。
 
 出力は常にJSON（--json も可。ヘルプ・構文エラーは標準のテキスト）。終了値0はコマンド処理完了、1は取得・実行エラー、2は構文エラー。connected は操作前の接続確認結果。delivery が sent でもテレビでの効果は別途確認する。unknown は送信有無不明。自動再送せず、まず状態だけ確認する。launch の後に前面アプリを観測する場合は foreground_matches を見る。status_error、ui_error、image_error は個別の失敗。inspect で image が null でも ui があれば利用できる。画像のみ要求して失敗した場合は終了値1でも他の状態を返す。画像がある場合も黒画面や一部分のみの場合がある。image.path は本人のみ読める一時ファイルで、不要になれば削除する。
 
@@ -91,7 +92,7 @@ ui.recordings は表示範囲のみ。date はテレビ表示どおりで年な�
 | `--interval 0.2` | 連続する操作の間隔。既定0.2秒、0〜30秒。繰り返しにも適用する。明示した待機や状態取得の前後には足さない |
 | `wait:2` | その位置で2秒待つ。0〜30秒で小数可 |
 | `wait-app:youtube` | launch と同じ別名を使い、前面パッケージが一致するまで約200ms間隔で確認。--timeout がこの手順全体の期限。コンテンツの読み込み完了までは判定しない |
-| `app` / `media` / `overview` / `focus` / `broadcast` / `status` / `ui` / `screenshot` / `inspect` / `volume` / `power` / `apps` | その時点の結果を手順内に記録。実行は自動で続く。内容を判断してから次の操作を選ぶ場合はそこでコマンドを分ける |
+| `observe` / `app` / `media` / `overview` / `focus` / `broadcast` / `status` / `ui` / `screenshot` / `inspect` / `volume` / `power` / `apps` | その時点の結果を手順内に記録。実行は自動で続く。内容を判断してから次の操作を選ぶ場合はそこでコマンドを分ける |
 | `--after` | 最終観測。既定status。末尾が電源オフなら `--after none` 推奨 |
 | `--wait` | 最後が操作で最終観測する場合だけ、その直前に待つ時間。既定0.8秒 |
 
@@ -107,6 +108,28 @@ ui.recordings は表示範囲のみ。date はテレビ表示どおりで年な�
 - `app` と `status` は前面が不明なら電源を確認する。asleep の場合は成功として power に asleep、package に null を返す。起動中に前面を特定できない場合やADB切断はエラー。
 - `focus` と `broadcast` は返す情報を絞るが、XML取得には時間がかかる。両方必要なら `ui` を1回実行する。sequence の末尾が ui で --after focus の場合は final_step が指す手順の ui.focus を読む。
 - `--timings` は処理開始からJSON出力前までの elapsed_ms と、ADB呼び出しごとの adb_calls（operation、duration_ms、ok）を追加する。呼び出し時間はプロセス起動、通信、端末処理、転送を含む。ok はADBプロセスの成否を表し、画面上の効果や解析成功は保証しない。
+
+## observe の判定と出力
+
+```sh
+./bin/firetv observe
+./bin/firetv right --after observe
+./bin/firetv sequence launch:youtube wait-app:youtube --after observe
+```
+
+最初に status を取得し、アプリの別名を app に、判定結果を observation に返す。観測時にキー入力は行わない。アプリ名で取得方法を固定しない。
+
+| observation.method | 終了値 | 読み方 |
+|---|---|---|
+| ui | 0 | observation.ui の labels、focus、recordings、broadcast、player を確認 |
+| screenshot | 0 | observation.image.path の一時PNGをAI側で開く。取得できたUIも残す |
+| standby | 0 | 前面不明で電源が asleep。UIと画像の取得を省略 |
+| unavailable | 1 | 状態取得失敗、前面とUIのパッケージ不一致、またはUIと画像の両方が利用不能。後続手順を停止 |
+
+- text_available はラベルの有無、focus_available はテキストかIDがあるフォーカス要素の有無。どちらもUI由来で、画像に写っている内容は判定しない。
+- 両方が真、または録画行・放送バナー・再生パネルの情報がある場合は画像を撮らない。それ以外は画像を1回だけ試みる。失敗してもラベルか識別可能なフォーカスがあれば ui を返す。個別の取得失敗は observation.ui_error と observation.image_error を参照する。
+- 画像は所有者のみ読み書きできる一時ファイル。黒い画像や一部しか映らない画像もあり得る。撮影を避けるには ui、常に両方を試すには inspect を使う。CLIはOCRを行わず、画像を外部送信しない。
+- `--after observe` を指定した sequence では final.observation を確認する。最後の手順に observe を置いて結果を再利用した場合は final_step が指す手順の observation を読む。画面が変わる可能性があるため、選択先が不明なら決定しない。
 
 ## 条件付き待機と操作
 

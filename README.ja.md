@@ -45,6 +45,7 @@ firetv app
 | `firetv apps` | インストール済みパッケージと起動用の別名 |
 | `firetv media` | アクティブなメディアセッション。動画タイトルが `description` に含まれることがあります |
 | `firetv status` | 前面アプリとそのメディアセッション |
+| `firetv observe` | AI向けのUI情報。必要な場合だけ一時PNGも取得します |
 | `firetv overview` | statusに加え、電源、音量、判別できた場合はアプリの別名 |
 | `firetv focus` / `firetv ui` | フォーカス中の要素、または画面上のラベルや選択位置 |
 | `firetv screenshot` / `firetv inspect` | 一時PNGのパスと状態。inspectはUIも取得します |
@@ -52,6 +53,16 @@ firetv app
 UIや画像の取得には数秒かかることがあります。`--timings` でADB呼び出しごとの時間を確認できます。[jq](https://jqlang.org/) があれば `firetv overview --timings | jq '{power, package, volume, elapsed_ms}'` のように項目を絞れます。
 
 **Panasonic VIERA** では `firetv broadcast` で選局直後の番組バナーを読み取れます。バナーが見つからないときは `null` です。録画一覧では `firetv ui` で表示範囲の行を取得できます。地上波や録画一覧で画像が空になる場合は、inspectの `ui` と `image_error` を確認してください。
+
+### AIエージェントで画面を確認する
+
+```sh
+firetv observe --timings
+```
+
+`observation.method` が `ui` なら `observation.ui` を読みます。`screenshot` なら画像を扱えるAIで `observation.image.path` のローカルPNGを開いてください。CLIはOCRや画像の外部送信を行いません。使用後は画像を削除してください。画像を撮りたくない場合は `firetv ui` を使います。
+
+`standby`、`unavailable`、選択先が不明な場合は操作を止めてください。AIが次の操作を判断する場合は `observe` を最後の手順にします。後続の手順があると、観測成功時に自動で実行されます。
 
 ## リモコン操作
 

@@ -45,6 +45,7 @@ The CLI checks the connection before each command and never scans the network. U
 | `firetv apps` | Installed packages and supported launch aliases |
 | `firetv media` | Active media sessions. A video title may appear in `description`. |
 | `firetv status` | Foreground app and its media sessions |
+| `firetv observe` | UI data for an agent, with a temporary PNG when needed |
 | `firetv overview` | Status plus power, volume and the app alias when known |
 | `firetv focus` / `firetv ui` | Focused element or visible UI labels and selection |
 | `firetv screenshot` / `firetv inspect` | Temporary PNG path and status. Inspect also collects UI data. |
@@ -52,6 +53,16 @@ The CLI checks the connection before each command and never scans the network. U
 UI and image capture can take several seconds. Use `--timings` to see the cost of individual ADB calls. For example, with [jq](https://jqlang.org/) installed, try `firetv overview --timings | jq '{power, package, volume, elapsed_ms}'`.
 
 **Panasonic VIERA** supports additional observations. `firetv broadcast` reads a transient program banner and may return `null`. `firetv ui` can read visible recording rows. Live TV and recordings may return empty screenshots. In that case, check `ui` and `image_error` in the inspect result.
+
+### Observe a screen with an AI agent
+
+```sh
+firetv observe --timings
+```
+
+Check `observation.method`. For `ui`, read `observation.ui`. For `screenshot`, open the local PNG at `observation.image.path` with a vision-capable agent. The CLI does not perform OCR or upload images. Delete the file after use. Use `firetv ui` if screenshots must never be taken.
+
+Stop on `standby`, `unavailable`, or an ambiguous selection. End the sequence at `observe` if an agent needs to decide what happens next. The CLI will otherwise continue automatically after a successful step.
 
 ## Send commands
 

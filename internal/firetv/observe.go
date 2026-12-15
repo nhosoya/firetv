@@ -96,14 +96,77 @@ func (c *Client) overview(out Result) error {
 		state, stateErr = standby(), nil
 	}
 	maps.Copy(out, state)
-	out["app"] = nil
-	if pkg, ok := out["package"].(string); ok {
+	out["app"] = appAlias(out["package"])
+	return errors.Join(stateErr, powerErr, volumeErr)
+}
+
+func appAlias(value any) any {
+	if pkg, ok := value.(string); ok {
 		for alias, component := range aliases() {
 			if strings.HasPrefix(component, pkg+"/") {
-				out["app"] = alias
-				break
+				return alias
 			}
 		}
 	}
-	return errors.Join(stateErr, powerErr, volumeErr)
+	return nil
+}
+
+func (c *Client) readStatus(out Result) error {
+	raw, err := c.run("shell", dumpsys)
+	if err == nil {
+		var state Result
+		state, err = c.state(string(raw), true)
+		maps.Copy(out, state)
+	}
+	if err != nil {
+		out["status_error"] = err.Error()
+	}
+	return err
+}
+
+// observeScreen provides evidence for a caller. It never interprets pixels or sends input.
+func (c *Client) observeScreen(out Result) error {
+	obs := Result{"method": "unavailable", "text_available": false, "focus_available": false}
+	out["observation"] = obs
+	if err := c.readStatus(out); err != nil {
+		return err
+	}
+	out["app"] = appAlias(out["package"])
+	if out["power"] == "asleep" {
+		obs["method"] = "standby"
+		return nil
+	}
+
+	ui, err := c.readUI()
+	if err != nil {
+		obs["ui_error"] = err.Error()
+	} else {
+		obs["ui"] = ui
+		if pkg := ui["package"]; pkg != nil && pkg != "" && pkg != out["package"] {
+			out["warning"] = "foreground mismatch; refresh before action"
+			return errors.New("foreground changed during observation")
+		}
+		labels := ui["labels"].([]Result)
+		focus, _ := ui["focus"].(Result)
+		text := len(labels) > 0
+		// An anonymous full-screen view cannot identify a selected control.
+		focused := focus != nil && (focus["id"] != "" || focus["text"] != "")
+		obs["text_available"], obs["focus_available"] = text, focused
+		if (text && focused) || structuredUI(ui) {
+			obs["method"] = "ui"
+			return nil
+		}
+	}
+
+	img, err := c.screenshot()
+	if err == nil {
+		obs["method"], obs["image"] = "screenshot", img
+		return nil
+	}
+	obs["image_error"] = err.Error()
+	if obs["text_available"] == true || obs["focus_available"] == true {
+		obs["method"] = "ui"
+		return nil
+	}
+	return errors.New("no usable UI or screenshot")
 }

@@ -21,7 +21,8 @@ const usage = `Usage: firetv [options] COMMAND [ARG] [options]
     Use assert- instead of wait- for a single check. A mismatch stops the sequence.
   power [on|off|toggle] | volume [INDEX] | volume_up | volume_down | mute
   connect | status | apps | ui | screenshot | inspect
-  app | media | focus | broadcast | overview
+  app | media | focus | broadcast | overview | observe
+    observe: use UI data first, capture a temporary PNG when needed
   home | back | up | down | left | right | select | play | pause
   play_pause | stop | rewind | fast_forward | previous | next | skip_backward | skip_forward
   tv | terrestrial | bs | cs | guide | channel 1..12 | channel_up | channel_down
@@ -29,7 +30,7 @@ const usage = `Usage: firetv [options] COMMAND [ARG] [options]
   launch youtube|netflix|recordings|live | search QUERY
   --target IPv4:port (FIRETV_TARGET)    --json (default)
   --timings (ADB and total elapsed milliseconds)
-  --after none|app|media|focus|broadcast|overview|status|ui|screenshot|inspect (default status, power changes: none)
+  --after none|app|media|focus|broadcast|overview|observe|status|ui|screenshot|inspect (default status, power changes: none)
   --wait seconds (default 0.8)         --timeout seconds (default 15)
 `
 
