@@ -129,4 +129,16 @@ TV-55Z95Aで `apps` の10個の別名すべてについて、対応Activityの�
 | `netflix:TITLE_ID` | `com.netflix.ninja/.MainActivity` |
 | `netflix:watch:VIDEO_ID` | `com.netflix.ninja/.MainActivity` |
 
-実機確認は `resolve` まで。コンテンツIDはダミーで、リンクの送信、作品表示、再生は未検証。単色PNGの検出とフォーカス中の親要素へのラベル補完は、先の実機調査を基に合成データで検証した。
+この照会ではダミーIDを使用した。実際の再生テストは次節に記載する。単色PNGの検出とフォーカス中の親要素へのラベル補完は、先の実機調査を基に合成データで検証した。
+
+### 動画リンクからの再生検証
+
+TV-55Z95Aで放送画面から `open` と `wait-app` を使用した。プロフィールの選択や設定変更は行っていない。
+
+| 送信したリンク | 結果 |
+|---|---|
+| YouTube [Twinkle Twinkle Little Star](https://www.youtube.com/watch?v=yCjJyiqpAuU) | Intentだけで再生開始。タイトル一致、オープニング映像、速度1、アプリの音声出力を確認 |
+| YouTube [Big Buck Bunny](https://www.youtube.com/watch?v=aqz-KE-bpKQ) | タイトルとサムネイルは一致したが、再生不可のエラーを表示。再生キーでも進まなかった。原因未特定 |
+| Netflix [クロース](https://www.netflix.com/jp/title/80183187) の watch リンク | アプリが開き、目視ではプロフィール選択で停止。前面のアクティブなメディアセッションは空。プロフィール選択後の挙動は未検証 |
+
+YouTubeではエラー時も state が playing だったが、position_ms は0、speed は0だった。再生開始を確認した動画でも複数回の照会で position_ms は1887のままだった。アプリの前面化、単独の再生状態や位置だけでは再生の成否を断定できない。
