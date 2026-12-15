@@ -53,3 +53,15 @@ ui.recordings は表示範囲のみ。date はテレビ表示どおりで年な�
 | delivery / foreground_matches | 送信結果（sent、rejected、unknown）と起動後の前面一致。--after none では一致確認を行わない |
 
 Go版ではヘルプはstdout、構文エラーはstderr。実行失敗時もstdoutのJSONを読む。status取得失敗は常に終了値1。inspectはstatusに加えてUIと画像のいずれかがあれば成功する。--after none は操作後の待機も省略する。
+
+## 電源と音量（Go版）
+
+| コマンド | JSON・動作 |
+|---|---|
+| `power` | `power` に Android の awake / asleep / dreaming / dozing を返す。パネルの点灯状態や主電源とは異なる。接続不能や解析失敗はエラー |
+| `power on` / `power off` / `power toggle` | 復帰・スリープ・反転。操作後にADBが切れる場合があるため既定は `--after none`。再送しない |
+| `volume` | `volume` に stream、current、min、max を返す。ストリーム3の値で、テレビの表示や外部アンプの音量と異なる場合がある |
+| `volume N` | 非負整数の絶対値。端末側が許容範囲を判定。同じ呼び出しで読み取った値を返す。反映確認には current を比較する |
+| `volume_up` / `volume_down` / `mute` | 音量を1段階変更、または消音を反転。消音解除でも音が出る |
+
+引数なしの power と volume は問い合わせのみで、追加のstatus取得は行わない。音量0だけではミュートと断定できない。電源操作、設定変更、音量を上げる操作の前には必ず利用者に確認する。実機確認状況は[リモコン対応表](remote.md)を参照。

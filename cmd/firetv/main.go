@@ -15,6 +15,7 @@ import (
 )
 
 const usage = `Usage: firetv [options] COMMAND [ARG] [options]
+  power [on|off|toggle] | volume [INDEX] | volume_up | volume_down | mute
   connect | status | apps | ui | screenshot | inspect
   home | back | up | down | left | right | select | play | pause
   play_pause | stop | rewind | fast_forward | previous | next | skip_backward | skip_forward
@@ -22,7 +23,7 @@ const usage = `Usage: firetv [options] COMMAND [ARG] [options]
   input | hdmi 1..4 | menu | info | data | captions | audio_track | blue | red | green | yellow
   launch youtube|netflix|recordings|live | search QUERY
   --target IPv4:port (FIRETV_TARGET)    --json (default)
-  --after none|status|ui|screenshot|inspect (default status)
+  --after none|status|ui|screenshot|inspect (default status, power changes: none)
   --wait seconds (default 0.8)         --timeout seconds (default 15)
 `
 
@@ -67,6 +68,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	cmd := positional[0]
+	if cmd == "power" && len(positional) == 2 {
+		// A sleep request may immediately disconnect adb.
+		explicit := false
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "after" {
+				explicit = true
+			}
+		})
+		if !explicit {
+			*after = "none"
+		}
+	}
 	out := firetv.Result{"ok": false, "command": cmd}
 	adb := os.Getenv("FIRETV_ADB")
 	if adb == "" {

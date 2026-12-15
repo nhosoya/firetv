@@ -1,0 +1,58 @@
+# TV-55Z95A リモコンとADBの対応表
+
+[Panasonicの機種別サポート](https://panasonic.jp/viera/products/TV-55Z95A/support.html)で公開されている[取扱説明書の8ページ](https://panasonic.jp/content/dam/panasonic/jp/ja/pim-assets/support/manual/000/000/002/407/920/000000002407920/tv_65_55z95a.pdf#page=8)で付属品番 **N2QBYA000078** を確認した。番号は[24ページのリモコン図](https://panasonic.jp/content/dam/panasonic/jp/ja/pim-assets/support/manual/000/000/002/407/920/000000002407920/tv_65_55z95a.pdf#page=24)に対応する。再生キーの効果は[ビエラ操作ガイドの外部機器操作](https://panasonic.jp/content/dam/panasonic/jp/ja/pim-assets/support/manual/000/000/003/959/176/000000003959176/tv_65zs9_65_55z95a_em.pdf#page=60)のように接続先にも依存する。
+
+ADB欄の数字は `adb -s <target> shell input keyevent <数字>` の末尾。キーの意味は[Android KeyEvent](https://developer.android.com/reference/android/view/KeyEvent)に基づく候補。物理ボタンの存在はFire OSでのADB動作を保証しない。表の順に試す手順ではない。
+
+- **実機確認済み** は既存の実機報告で効果まで分かった操作。Go版は全件モックのみ。
+- **コマンド送信のみ確認済み** は実機に送信した記録があり、効果が不明な操作。現在この区分に確定できるものはない。
+- **未検証** は該当操作を実機で確認できていないもの。
+- **非対応** は現行CLIから実行できない機能を示す。テレビ側の機能の有無とは別。
+- **メーカー固有** はPanasonicのパッケージや物理ボタンに依存するもの。Android共通キーでも放送には対応チューナーが必要。
+
+| 図 | 操作 | Go CLI | ADB候補 | 状況・注意 |
+|---|---|---|---|---|
+| 1 | 電源 | `power toggle` | 26 | 未検証。反転するため再送禁止 |
+| 2 | マイアプリ | — | — | メーカー固有・非対応。登録先は端末ごとに異なる |
+| 3 | 地上 / BS / CS | `terrestrial` / `bs` / `cs` | 236 / 238 / 239 | 未検証。既存の `tv` (170) はテレビ一般 |
+| 3 | BS/CS 4K | — | — | メーカー固有・非対応。対応コード不明。衛星サービス切換の240で代用しない |
+| 4 | 1〜9 | `channel 1` 〜 `channel 9` | 8〜16 | 地上波1・2・6は実機確認済み。残りは未検証 |
+| 4 | 10/0、11、12 | `channel 10` / `channel 11` / `channel 12` | 7 / 227 / 228 | 未検証。10は0キーの仮対応 |
+| 5 | 消音 | `mute` | 164 | 未検証。解除も同じキー |
+| 6 | チャンネル上下 | `channel_up` / `channel_down` | 166 / 167 | 未検証 |
+| 7 | 青 / 赤 / 緑 / 黄 | `blue` / `red` / `green` / `yellow` | 186 / 183 / 184 / 185 | 未検証。画面によっては削除などに割り当てられる |
+| 8 | d データ | `data` | 230 | 未検証 |
+| 9 | 番組表 | `guide` | 172 | 未検証。内容取得も未解決 |
+| 10・12 | 音声認識、マイク、ランプ | — | — | 非対応。音声の取り込みは行わない |
+| 11 | 戻る | `back` | 4 | 未検証 |
+| 13 | マイビエラ | — | — | メーカー固有・非対応 |
+| 14 | 入力切換 | `input` | 178 | 未検証 |
+| 15 | 音声切換 | `audio_track` | 222 | 未検証。放送の二か国語切換と一致するか不明 |
+| 16 | 音量上下 | `volume_up` / `volume_down` | 24 / 25 | 未検証 |
+| 17 | クイック設定 | — | — | メーカー固有・非対応。Android設定画面とは区別 |
+| 18 | 画面表示 | `info` | 165 | 未検証 |
+| 19 | 録画一覧 | `launch recordings` | `am start -n com.panasonic.dtv.recordinglist/.RecordingListActivity` | メーカー固有。UI読取は実機確認済み。直接起動は未検証 |
+| 20 | 上 / 下 / 左 / 右 / 決定 | `up` / `down` / `left` / `right` / `select` | 19 / 20 / 21 / 22 / 23 | 個別キーの効果は未検証 |
+| 21・22 | サブメニュー / ホーム | `menu` / `home` | 82 / 3 | 未検証 |
+| 23 | 早戻し / 早送り | `rewind` / `fast_forward` | 89 / 90 | 未検証 |
+| 23 | 前後スキップ | `previous` / `next` | 88 / 87 | 未検証。前後の項目への移動候補 |
+| 23 | 再生・一時停止 / 停止 | `play_pause` / `stop` | 85 / 86 | 未検証 |
+| 23 | 1.3倍 / 30秒送り | — | — | メーカー固有・非対応。固定倍率や秒数は保証できない |
+| 24 | Netflix / YouTube | `launch netflix` / `launch youtube` | `am start -n` と下記の別名 | Netflix直接起動は実機確認済み。YouTube Kidsの操作は確認済み、起動先は環境依存 |
+| 24 | Prime Video、TVer、U-NEXT、Hulu、ABEMA、Disney+ | — | — | 非対応。対象機の起動先が未特定 |
+
+## 専用ボタン以外の操作
+
+| Go CLI | ADB候補 | 状況 |
+|---|---|---|
+| `power` / `power on` / `power off` | `dumpsys power` の mWakefulness / 224 / 223 | 未検証。ADBが切れた端末の起動は保証できない |
+| `volume` / `volume N` | `cmd media_session volume --stream 3 --get` / `--set N --get` | 絶対指定は過去に実機確認済み。今回の構文と読取は未検証 |
+| `hdmi 1` 〜 `hdmi 4` | 243〜246 | 未検証 |
+| `play` / `pause` | 126 / 127 | 未検証 |
+| `skip_backward` / `skip_forward` | 273 / 272 | 未検証。秒数はアプリ依存 |
+| `captions` | 175 | 未検証。字幕切換 |
+| `launch live` | `am start -n com.panasonic.dtv.livetv/.MainActivity` | メーカー固有・未検証 |
+
+アプリ別名はNetflixが `com.netflix.ninja/.MainActivity`、YouTubeが `com.amazon.firetv.youtube/dev.cobalt.app.MainActivity`。任意のパッケージやコンポーネントを引数に取らない。
+
+音量の根拠はAndroid 11の[MediaShellCommand](https://android.googlesource.com/platform/prebuilts/fullsdk/sources/android-30/+/refs/heads/androidx-room-release/com/android/server/media/MediaShellCommand.java) と [VolumeCtrl](https://android.googlesource.com/platform/prebuilts/fullsdk/sources/android-30/+/refs/heads/androidx-room-release/com/android/server/media/VolumeCtrl.java)。Fire OSによる差異は実機許可後に確認する。

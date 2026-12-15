@@ -26,6 +26,7 @@ export FIRETV_TARGET='<TVのIPv4>:5555'
 操作前に対象と画面を確認する。JSONには接続先や視聴内容が含まれるため、実機の出力や画像を公開しない。操作がタイムアウトしたら再送せず状態を確認する。
 
 - [コマンド、JSON、終了コード](docs/commands.md)
+- [TV-55Z95A 付属リモコンとADBの対応表](docs/remote.md)
 - [実機での確認状況と機種依存性](docs/devices.md)
 - [移行方針、sequence設計、ロードマップ](docs/roadmap.md)
 - [開発・実機操作のルール](AGENTS.md)

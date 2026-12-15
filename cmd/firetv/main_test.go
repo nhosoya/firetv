@@ -60,3 +60,33 @@ if [ "$3" = get-state ]; then echo device; else exec sleep 5; fi
 		t.Fatal(err, string(trace), code, stdout.String(), stderr.String())
 	}
 }
+
+func TestPowerObservation(t *testing.T) {
+	d := t.TempDir()
+	adb := filepath.Join(d, "fake")
+	t.Setenv("FIRETV_TARGET", "10.0.0.1:5555")
+	t.Setenv("FIRETV_ADB", adb)
+	err := os.WriteFile(adb, []byte(`#!/bin/sh
+case "$3 $4" in
+  'get-state ') echo device ;;
+  'shell input keyevent 223') exit 0 ;;
+  'shell dumpsys window '*) echo 'mCurrentFocus=Window{x u0 player/.Main}' ;;
+  *) exit 9 ;;
+esac
+`), 0700)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, explicit := range []bool{false, true} {
+		args := []string{"power", "off", "--wait", "0"}
+		if explicit {
+			args = append(args, "--after", "status")
+		}
+		var stdout, stderr bytes.Buffer
+		code := run(args, &stdout, &stderr)
+		var out map[string]any
+		if code != 0 || json.Unmarshal(stdout.Bytes(), &out) != nil || out["delivery"] != "sent" || (out["package"] == "player") != explicit {
+			t.Fatal(code, stdout.String(), stderr.String())
+		}
+	}
+}

@@ -17,6 +17,7 @@ import (
 type Result map[string]any
 
 var keys = map[string]int{
+	"volume_up": 24, "volume_down": 25, "mute": 164,
 	"home": 3, "back": 4, "up": 19, "down": 20, "left": 21, "right": 22, "select": 23,
 	"tv": 170, "guide": 172, "channel_up": 166, "channel_down": 167,
 	"terrestrial": 236, "bs": 238, "cs": 239, "input": 178, "data": 230,
@@ -40,7 +41,7 @@ func aliases() map[string]string {
 func Known(cmd string) bool {
 	_, ok := keys[cmd]
 	switch cmd {
-	case "connect", "apps", "status", "ui", "screenshot", "inspect", "launch", "search", "channel", "hdmi":
+	case "power", "volume", "connect", "apps", "status", "ui", "screenshot", "inspect", "launch", "search", "channel", "hdmi":
 		return true
 	}
 	return ok
@@ -59,6 +60,12 @@ func action(cmd, arg string) (string, error) {
 		return fmt.Sprintf("input keyevent %d", code), nil
 	}
 	switch cmd {
+	case "power":
+		if code, ok := map[string]int{"on": 224, "off": 223, "toggle": 26}[arg]; ok {
+			return fmt.Sprintf("input keyevent %d", code), nil
+		}
+	case "volume":
+		return volumeAction(arg)
 	case "channel", "hdmi":
 		codes := map[string]int{"1": 8, "2": 9, "3": 10, "4": 11, "5": 12, "6": 13, "7": 14, "8": 15, "9": 16, "10": 7, "11": 227, "12": 228}
 		if cmd == "hdmi" {
@@ -154,7 +161,9 @@ func (c *Client) Execute(cmd string, args []string, after string, wait time.Dura
 	if !Known(cmd) || !Level(after) || wait < 0 || wait > 30*time.Second {
 		return errors.New("invalid options")
 	}
-	needsArg := cmd == "hdmi" || cmd == "channel" || cmd == "launch" || cmd == "search"
+	control := cmd == "power" || cmd == "volume"
+	query := control && len(args) == 0
+	needsArg := (control && !query) || cmd == "hdmi" || cmd == "channel" || cmd == "launch" || cmd == "search"
 	var arg string
 	if needsArg && len(args) == 1 {
 		arg = args[0]
@@ -163,7 +172,7 @@ func (c *Client) Execute(cmd string, args []string, after string, wait time.Dura
 	}
 	out["target"], out["connected"] = c.target, false
 	var request string
-	if cmd != "connect" && cmd != "apps" && !Level(cmd) {
+	if !query && cmd != "connect" && cmd != "apps" && !Level(cmd) {
 		var err error
 		request, err = action(cmd, arg)
 		if err != nil {
@@ -174,6 +183,9 @@ func (c *Client) Execute(cmd string, args []string, after string, wait time.Dura
 		return err
 	}
 	out["connected"] = true
+	if query {
+		return c.readControl(cmd, out)
+	}
 	switch cmd {
 	case "connect":
 		return nil
@@ -202,6 +214,11 @@ func (c *Client) Execute(cmd string, args []string, after string, wait time.Dura
 	if rejected.Match(reply) {
 		out["delivery"] = "rejected"
 		return errors.New(prefix(string(reply), 400))
+	}
+	if cmd == "volume" {
+		if err := readVolume(reply, out); err != nil {
+			return err
+		}
 	}
 	out["delivery"] = "sent"
 	if after == "none" {
