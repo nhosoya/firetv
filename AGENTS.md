@@ -7,3 +7,4 @@
 - 許可した操作だけを通信前にすべて検証する。自由なシェル入力を受け付けない。接続確認と操作を分離し、タイムアウトや送達不明時に操作を自動再送しない。送信成功と画面上の成功を区別する。
 - stdout の JSON と終了値を互換性の基準とする。コマンド変更時はリファレンスとテストも更新する。実機確認状況を推測で昇格させない。
 - gofmt、go vet ./...、go test ./... を実施。CLIの互換性は Go の TestCLIContract で検証する。
+- GitHub Actions は原則として最新の安定版を使う。uses を変更したら gh actions-lock で再生成し、gh actions-lock --verify を実行して actions.lock もコミットする。

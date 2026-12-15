@@ -57,9 +57,9 @@ ui.recordings は表示範囲のみ。date はテレビ表示どおりで年な�
 | ui.broadcast / recordings / player | VIERAのバナー、録画行、操作パネル。未取得時は空オブジェクトまたは空配列 |
 | delivery / foreground_matches | 送信結果（sent、rejected、unknown）と起動後の前面一致。--after none では一致確認を行わない |
 
-Go版ではヘルプはstdout、構文エラーはstderr。実行失敗時もstdoutのJSONを読む。status取得失敗は常に終了値1。inspectはstatusに加えてUIと画像のいずれかがあれば成功する。--after none は操作後の待機も省略する。
+ヘルプはstdout、構文エラーはstderr。実行失敗時もstdoutのJSONを読む。status取得失敗は常に終了値1。inspectはstatusに加えてUIと画像のいずれかがあれば成功する。--after none は操作後の待機も省略する。
 
-## 電源と音量（Go版）
+## 電源と音量
 
 | コマンド | JSON・動作 |
 |---|---|
@@ -71,7 +71,7 @@ Go版ではヘルプはstdout、構文エラーはstderr。実行失敗時もstd
 
 引数なしの power と volume は問い合わせのみで、追加のstatus取得は行わない。音量コマンドが正常終了しても応答が空なら、変更を再送せず dumpsys audio の STREAM_MUSIC から値を取得する。Muted が取得できた場合は volume.muted も返す。音量0だけではミュートと断定できない。電源操作、設定変更、音量を上げる操作の前には必ず利用者に確認する。実機確認状況は[リモコン対応表](remote.md)を参照。
 
-## sequence（Go版）
+## sequence
 
 `firetv sequence STEP... [--interval 秒] [--after 種類] [--wait 秒] [--timeout 秒] [--dry-run]`
 

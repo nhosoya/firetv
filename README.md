@@ -1,6 +1,6 @@
 # firetv-cli
 
-PCからADB経由でFire TVを操作し、画面や再生状態をJSONで取得するCLI。Go版は標準ライブラリのみでビルドでき、実行時には外部の `adb` を使用する。テレビ側へのアプリ追加や常駐サービスは不要。
+PCからADB経由でFire TVを操作し、画面や再生状態をJSONで取得するCLI。Goの標準ライブラリのみでビルドでき、実行時には外部の `adb` を使用する。テレビ側へのアプリ追加や常駐サービスは不要。
 
 ## ビルド
 
@@ -10,7 +10,7 @@ mise exec -- go build -o bin/firetv ./cmd/firetv
 ./bin/firetv --help
 ```
 
-Go導入済みなら `go build -o bin/firetv ./cmd/firetv` だけでよい。実行ファイルをPATHに入れる場合は `go install ./cmd/firetv` も利用できる。
+`go.mod` の最低対応バージョンを満たすGoを導入済みなら `go build -o bin/firetv ./cmd/firetv` だけでよい。実行ファイルをPATHに入れる場合は `go install ./cmd/firetv` も利用できる。
 
 ## 複数操作を確認する
 
@@ -18,11 +18,11 @@ Go導入済みなら `go build -o bin/firetv ./cmd/firetv` だけでよい。実
 ./bin/firetv sequence power:on tv channel:5 volume:3 --dry-run
 ```
 
-接続なしで手順を検証し、JSONで表示する。実行時は対象と操作内容を確認してから `--dry-run` を外す。[繰り返し、待機、途中・最終状態の取得](docs/commands.md#sequencego版)も指定できる。
+接続なしで手順を検証し、JSONで表示する。実行時は対象と操作内容を確認してから `--dry-run` を外す。[繰り返し、待機、途中・最終状態の取得](docs/commands.md#sequence)も指定できる。
 
 ## 接続
 
-所有するテレビでADBデバッグとPCからの接続を許可しておく。Macでadbがなければ `brew install --cask android-platform-tools` で導入できる。Go版は `FIRETV_ADB`、`/opt/homebrew/bin/adb`、PATH上の `adb` の順で参照する。
+所有するテレビでADBデバッグとPCからの接続を許可しておく。Macでadbがなければ `brew install --cask android-platform-tools` で導入できる。adbの実行ファイルは `FIRETV_ADB`、`/opt/homebrew/bin/adb`、PATH上の `adb` の順で参照する。
 
 `FIRETV_TARGET` に対象のプライベートIPv4とポートを指定する。既定の接続先やLAN探索はない。以下はプレースホルダーを置き換え、テレビを利用できるときだけ実行する。
 
@@ -55,9 +55,24 @@ export FIRETV_TARGET='<TVのIPv4>:5555'
 リポジトリ直下で実行する。実機、adb、接続先設定は不要。
 
 ```sh
-gofmt -l cmd internal
+gofmt -l .
+go mod tidy -diff
 go vet ./...
 go test ./...
 ```
 
 `go test ./...` は偽のadbを使い、CLIのJSON、終了コード、ADB引数と呼び出し順序も検証する。
+
+## CI
+
+[GitHub Actions](https://github.com/nhosoya/firetv-cli/actions/workflows/ci.yml) は main へのpush、プルリクエスト、手動実行で動く。開発用のGoはmiseとCIが共通で読む `.tool-versions` で指定する。LinuxとmacOSの両方で開発環境と同じGoを使って静的解析・テスト・ビルドを行う。各環境でビルドしたCLIのヘルプと `sequence --dry-run` のJSONも確認する。
+
+Linuxでは、フォーマットとモジュール定義の差分を検査し、`go test -race -cover ./...` でデータ競合とテストカバレッジを確認する。
+
+Actionsの参照を変更したら、認証済みのGitHub CLIで次を実行する。ワークフローと `.github/workflows/actions.lock` の差分を確認し、まとめてコミットする。
+
+```sh
+gh extension install github/gh-actions-lock  # 初回のみ
+gh actions-lock
+gh actions-lock --verify
+```
