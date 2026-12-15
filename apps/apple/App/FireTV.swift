@@ -86,9 +86,10 @@ struct Dashboard: View {
 }
 
 enum LinkError: LocalizedError {
-    case address, model, command, timeout, connection, observation
+    case address, model, command, timeout, connection, observation, rejected
     var errorDescription: String? {
         switch self {
+        case .rejected: "テレビがキー操作を拒否しました。再送せず切断しました"
         case .observation: "キーは送信済みです。画面の変化を確認できず切断しました"
         case .address: "テレビのプライベートIPv4アドレスを確認してください"
         case .model: "対象のテレビと機種が一致しません"
@@ -137,21 +138,13 @@ enum RemoteAction: String {
         self.host = host
     }
 
-    #if DEBUG
-    func previewFailure() {
-        busy = true
-        pendingKey = .right
-        disconnect(.timeout)
-    }
-    #endif
-
     @Published var message = "同じWi-Fiのテレビに接続してください"
     @Published var fingerprint = ""
     @Published var current = ""
     @Published var focus = ""
     @Published var connected = false
     @Published var busy = false
-    @Published private(set) var failed = false
+    @Published var failed = false
     private var pendingKey: RemoteAction?
     private var link: AdbConnection?
     private var generation = 0
@@ -162,6 +155,10 @@ enum RemoteAction: String {
         self.message = message
         print("FireTV: \(message)")
         fflush(nil)
+    }
+
+    fileprivate static func unknownDelivery(_ key: RemoteAction) -> String {
+        "「\(key.label)」の送達は不明です。再送せず切断しました。テレビ画面を確認してください。"
     }
 
     func disconnect(_ error: LinkError? = nil) {
@@ -177,7 +174,7 @@ enum RemoteAction: String {
         fingerprint = ""
         failed = error != nil || pendingKey != nil
         if let pendingKey {
-            report("「\(pendingKey.label)」の送達は不明です。再送せず切断しました。テレビ画面を確認してください。")
+            report(Self.unknownDelivery(pendingKey))
         } else {
             report(error?.localizedDescription ?? "切断しました")
         }
@@ -223,9 +220,17 @@ enum RemoteAction: String {
             let event = try JSONDecoder().decode(Event.self,from:data)
             if let result = event.result {
                 if step.keyCommand != nil {
-                    guard pendingKey == step, result.steps?.first?.delivery == "sent" else { throw LinkError.command }
-                    pendingKey = nil
-                    guard result.ok else { throw LinkError.observation }
+                    guard pendingKey == step else { throw LinkError.command }
+                    switch result.steps?.first?.delivery {
+                    case "sent":
+                        pendingKey = nil
+                        guard result.ok else { throw LinkError.observation }
+                    case "rejected":
+                        pendingKey = nil
+                        throw LinkError.rejected
+                    default:
+                        throw LinkError.command
+                    }
                 }
                 guard result.ok else {throw LinkError.command}
                 return result
@@ -277,7 +282,6 @@ enum RemoteAction: String {
                 let pair = try KeyPair.generate()
                 let pub = try AndroidPubkey.encode(publicKey:pair.publicKey)
                 fingerprint = Insecure.MD5.hash(data:pub).map{String(format:"%02X",$0)}.joined(separator:":")
-                print("Fingerprint \(fingerprint)")
                 let client = AdbConnection(host:host,port:5555,keyPair:pair,api:30,deviceName:"FireTV-iPhone")
                 link = client
                 watchdog(seconds:180)
@@ -297,7 +301,9 @@ enum RemoteAction: String {
                 let moved = step != .app
                 let r = try await perform(step,client,ticket)
                 guard generation == ticket else { return }
-                guard let pkg = r.steps?.compactMap({$0.package}).last else {throw LinkError.command}
+                guard let pkg = r.steps?.compactMap({$0.package}).last else {
+                    throw moved ? LinkError.observation : LinkError.command
+                }
                 current = pkg
                 let item = r.steps?.last?.focus
                 focus = [item?["text"]?.value,item?["id"]?.value,item?["bounds"]?.value].compactMap{$0}.joined(separator:" ")
@@ -416,7 +422,7 @@ private struct RemotePanel: View {
                 .font(.title3.monospacedDigit())
                 .disabled(tv.busy)
                 #if os(iOS)
-                .keyboardType(.decimalPad)
+                .keyboardType(.numbersAndPunctuation)
                 #endif
             if !tv.fingerprint.isEmpty {
                 Text("接続鍵の指紋").font(.headline)
@@ -516,7 +522,8 @@ private struct RemotePanel: View {
     tv.connected = connected
     tv.busy = busy
     if failed {
-        tv.previewFailure()
+        tv.failed = true
+        tv.message = Television.unknownDelivery(.right)
     } else if connected {
         tv.current = "example.launcher"
         tv.focus = "サンプル"
