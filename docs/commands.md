@@ -107,3 +107,28 @@ ui.recordings は表示範囲のみ。date はテレビ表示どおりで年な�
 - `app` と `status` は前面が不明なら電源を確認する。asleep の場合は成功として power に asleep、package に null を返す。起動中に前面を特定できない場合やADB切断はエラー。
 - `focus` と `broadcast` は返す情報を絞るが、XML取得には時間がかかる。両方必要なら `ui` を1回実行する。sequence の末尾が ui で --after focus の場合は final_step が指す手順の ui.focus を読む。
 - `--timings` は処理開始からJSON出力前までの elapsed_ms と、ADB呼び出しごとの adb_calls（operation、duration_ms、ok）を追加する。呼び出し時間はプロセス起動、通信、端末処理、転送を含む。ok はADBプロセスの成否を表し、画面上の効果や解析成功は保証しない。
+
+## 条件付き待機と操作
+
+`sequence` の中で、`wait-*` は一致するまで観測を繰り返し、`assert-*` はその場で1回だけ確認する。成功した場合に限り次の手順に進む。条件は後続の操作中に監視され続けるわけではない。
+
+| 待機 | 1回の確認 | 一致条件 |
+|---|---|---|
+| `wait-app:live` | `assert-app:live` | 前面のパッケージが起動用別名と一致。別名は youtube、netflix、live、recordings |
+| `wait-text:録画一覧` | `assert-text:録画一覧` | UIのいずれかの要素のラベルが完全一致 |
+| `wait-focus:キッズ` | `assert-focus:キッズ` | フォーカス中の要素のラベルが完全一致 |
+| `wait-focus-id:rec_list_focus` | `assert-focus-id:rec_list_focus` | フォーカス中の要素の resource-id の末尾が完全一致 |
+
+```sh
+# 録画一覧の表示を待ち、リストにフォーカスがあることを確認する
+./bin/firetv sequence launch:recordings wait-app:recordings wait-text:録画一覧 assert-focus-id:rec_list_focus --after focus
+
+# 決定の前に、フォーカス中のラベルを新たに確認する手順をプレビュー
+./bin/firetv sequence wait-text:キッズ assert-focus:キッズ select --dry-run
+```
+
+- ラベルは text、空なら content-desc を使う。大文字・小文字や空白を区別する。空白を含む場合は `'assert-focus:My Profile'` のように手順全体を引用する。条件の値は空白だけの文字列を除く1〜300文字。正規表現やシェルとして解釈しない。
+- UIの照合は出力の80件・300文字の切り詰め前に行う。パスワード属性のある要素と明示的に非表示の要素は除外する。フォーカス判定は focused が1件の場合のみ成功する。録画一覧のフォーカスIDだけでは選択した番組を特定できない。
+- 各条件は新しく観測する。待機中は不一致の観測が終わってから200ms後に再確認する。`--timeout` は条件ごとの期限（既定15秒）で、ADBの実行時間も含む。UI取得には1回数秒かかることがある。末尾のアプリ判定に `--after app`、UI判定に `--after focus` を指定した場合は最後の観測を再利用する。
+- JSONの各条件手順には matched、attempts、duration_ms と、取得できた前面アプリまたは UI の ui_package、focus、count が入る。失敗時の reason は mismatch（不一致）、timeout（期限切れ）、observation_error（通信・解析失敗）。失敗時は終了値1で停止し、後続操作と最終観測を省略する。操作は再送しない。
+- 文字列が存在するだけでは、そこにフォーカスがあるとは限らない。画面は確認とキー送信の間にも変化し得る。購入・削除・設定変更などの判断を自動化しない。

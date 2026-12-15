@@ -59,3 +59,7 @@ TV-55Z95A、Apple Silicon Mac、ADB接続済み、放送アプリが前面の状
 ### UIと番組情報
 
 地上波での inspect は1回の計測で3474ms。UI Automatorが2530ms、画像取得が541ms（0バイト）、statusが401msだった。focus は2614ms、broadcast は2557msで、後者ではバナーが出ておらずnullだった。標準TV Providerの公開番組クエリで参照できた行は0件。テレビ入力サービスのダンプでも番組名やIDを確認できず、番組表の内容取得は引き続き未解決。
+
+## Phase 5 の実機検証
+
+放送アプリの assert-app に成功後、録画一覧を起動し、wait-app、wait-focus-id、assert-focus-id、assert-text を確認した。録画一覧のリストに対応するIDは `rec_list_focus`。存在しないIDを指定した assert-focus-id は不一致となり、次の app は実行されなかった。録画の選択・再生や削除は行っていない。放送アプリへの復帰後も wait-app と assert-app に成功した。文字列によるフォーカス判定と再試行・期限切れはモックで検証した。

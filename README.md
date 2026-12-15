@@ -79,6 +79,16 @@ firetv sequence right:2 left --interval 0.3 --after ui
 
 Use a space for a single command's argument and a colon inside a sequence. `wait-app` checks the foreground package. It cannot tell when the app has finished loading. Use `--after none` to skip the final observation.
 
+### Check a condition before acting
+
+`wait-*` polls until a match. `assert-*` checks once and stops the sequence on a mismatch. Both support app aliases (`app`), UI labels (`text`), focused labels (`focus`) and focused resource IDs (`focus-id`). Labels match exactly. Use `--timeout` to bound each condition, including ADB time.
+
+```sh
+firetv sequence wait-app:youtube wait-text:Kids assert-focus:Kids select --dry-run
+```
+
+This previews a sequence that only sends Select if the focused label is exactly `Kids`. Replace it with the actual label on your screen. Check `steps` for `matched`, `attempts` and the last observation. The screen can still change between a check and the next key press.
+
 ## Automate safely
 
 - Read JSON from stdout. Exit code `0` means success, `1` means execution or observation failed, and `2` means invalid syntax. Syntax errors go to stderr.

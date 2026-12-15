@@ -191,8 +191,8 @@ func (c *Client) Execute(cmd string, args []string, after string, wait time.Dura
 }
 
 type step struct {
-	cmd, arg, request string
-	delay             time.Duration
+	cmd, arg, request, condition string
+	delay                        time.Duration
 }
 
 func prepare(cmd string, args []string) (step, error) {

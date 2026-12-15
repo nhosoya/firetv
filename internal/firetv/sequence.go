@@ -1,7 +1,6 @@
 package firetv
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strconv"
@@ -51,11 +50,9 @@ func parseStep(token string) (step, int, error) {
 			return step{}, 0, errors.New("wait requires 0..30 seconds")
 		}
 		return step{cmd: cmd, arg: arg, delay: time.Duration(seconds * float64(time.Second))}, 1, nil
-	case "wait-app":
-		if _, ok := aliases()[arg]; !ok {
-			return step{}, 0, errors.New("unknown app alias")
-		}
-		return step{cmd: cmd, arg: arg}, 1, nil
+	case "wait-app", "assert-app", "wait-text", "assert-text", "wait-focus", "assert-focus", "wait-focus-id", "assert-focus-id":
+		op, err := parseCondition(cmd, arg)
+		return op, 1, err
 	}
 	n := 1
 	var args []string
@@ -104,11 +101,11 @@ func (p *Sequence) Execute(c *Client, out Result) error {
 		r := op.describe(i)
 		began := time.Now()
 		var err error
-		switch op.cmd {
-		case "wait":
+		switch {
+		case op.cmd == "wait":
 			time.Sleep(op.delay)
-		case "wait-app":
-			err = c.waitApp(op.arg, p.timeout, r)
+		case op.condition != "":
+			err = c.checkCondition(op, p.timeout, r)
 		default:
 			err = c.perform(op, r)
 		}
@@ -143,6 +140,9 @@ func (p *Sequence) Execute(c *Client, out Result) error {
 }
 
 func covers(last, after string, result Result) bool {
+	if result["matched"] == true {
+		return (after == "app" && result["package"] != nil) || (after == "focus" && result["count"] != nil)
+	}
 	if !Level(last) {
 		return false
 	}
@@ -162,31 +162,4 @@ func covers(last, after string, result Result) bool {
 		return false
 	}
 	return (after == "ui" && result["ui"] != nil) || (after == "screenshot" && result["image"] != nil)
-}
-
-func (c *Client) waitApp(alias string, timeout time.Duration, out Result) error {
-	pkg, _, _ := strings.Cut(aliases()[alias], "/")
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	for ctx.Err() == nil {
-		// During transitions neither grep may match. Only a transport error should stop polling.
-		raw, err := c.runContext(ctx, "shell", appQuery)
-		if ctx.Err() != nil {
-			break
-		}
-		if err != nil {
-			return err
-		}
-		if state, err := status(string(raw)); err == nil {
-			out["package"] = state["package"]
-			if state["package"] == pkg {
-				return nil
-			}
-		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(200 * time.Millisecond):
-		}
-	}
-	return fmt.Errorf("timeout waiting for %s", alias)
 }

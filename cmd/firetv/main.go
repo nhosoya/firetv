@@ -16,7 +16,9 @@ import (
 const usage = `Usage: firetv [options] COMMAND [ARG] [options]
   sequence STEP... [--interval seconds] [--dry-run]
     Example: sequence power:on tv channel:5 volume:3 --dry-run
-    Steps: COMMAND[:ARG] | KEY:COUNT | wait:SECONDS | wait-app:ALIAS
+    Steps: COMMAND[:ARG] | KEY:COUNT | wait:SECONDS
+    Conditions: wait-app:ALIAS | wait-text:TEXT | wait-focus:TEXT | wait-focus-id:ID
+    Use assert- instead of wait- for a single check. A mismatch stops the sequence.
   power [on|off|toggle] | volume [INDEX] | volume_up | volume_down | mute
   connect | status | apps | ui | screenshot | inspect
   app | media | focus | broadcast | overview

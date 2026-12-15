@@ -16,6 +16,11 @@ func prefix(s string, n int) string {
 }
 
 func parseUI(data []byte) (Result, error) {
+	return scanUI(data, nil)
+}
+
+// Visit full labels before the JSON size limits are applied.
+func scanUI(data []byte, visit func(id, label string, focused bool)) (Result, error) {
 	start, end := bytes.Index(data, []byte("<hierarchy")), bytes.Index(data, []byte("</hierarchy>"))
 	if start < 0 || end < start {
 		return nil, errors.New("no_ui")
@@ -47,7 +52,7 @@ func parseUI(data []byte) (Result, error) {
 			}
 		}
 		count++
-		if a["password"] == "true" {
+		if a["password"] == "true" || (visit != nil && a["visible-to-user"] == "false") {
 			continue
 		}
 		id := a["resource-id"]
@@ -55,6 +60,9 @@ func parseUI(data []byte) (Result, error) {
 		label := a["text"]
 		if label == "" {
 			label = a["content-desc"]
+		}
+		if visit != nil {
+			visit(id, label, a["focused"] == "true")
 		}
 		selected := a["selected"] == "true"
 		detail := Result{"id": id, "text": prefix(label, 300), "bounds": a["bounds"], "selected": selected}

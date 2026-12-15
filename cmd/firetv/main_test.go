@@ -156,3 +156,27 @@ esac
 		t.Fatal(code, stdout.String(), stderr.String())
 	}
 }
+
+func TestConditionStopsBeforeKey(t *testing.T) {
+	dir := t.TempDir()
+	adb := filepath.Join(dir, "adb")
+	t.Setenv("FIRETV_ADB", adb)
+	t.Setenv("FIRETV_TARGET", "10.0.0.1:5555")
+	t.Setenv("TRACE", filepath.Join(dir, "trace"))
+	if err := os.WriteFile(adb, []byte(`#!/bin/sh
+echo "$3" >> "$TRACE"
+case "$3" in
+get-state) echo device ;;
+exec-out) echo '<hierarchy><node package="example" text="Other" focused="true"/></hierarchy>' ;;
+*) exit 9 ;;
+esac
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"sequence", "assert-focus:Kids", "select", "--after", "inspect"}, &stdout, &stderr)
+	trace, err := os.ReadFile(os.Getenv("TRACE"))
+	if err != nil || code != 1 || stderr.Len() != 0 || string(trace) != "get-state\nexec-out\n" || !json.Valid(stdout.Bytes()) || !strings.Contains(stdout.String(), `"reason":"mismatch"`) {
+		t.Fatal(err, code, string(trace), stdout.String(), stderr.String())
+	}
+}
