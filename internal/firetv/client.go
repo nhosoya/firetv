@@ -1,0 +1,208 @@
+package firetv
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"maps"
+	"net/url"
+	"os"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+type Result map[string]any
+
+var keys = map[string]int{
+	"home": 3, "back": 4, "up": 19, "down": 20, "left": 21, "right": 22, "select": 23,
+	"play": 126, "pause": 127, "tv": 170, "guide": 172, "channel_up": 166, "channel_down": 167,
+}
+
+var apps = map[string]string{
+	"youtube": "com.amazon.firetv.youtube/dev.cobalt.app.MainActivity",
+	"netflix": "com.netflix.ninja/.MainActivity",
+}
+
+func aliases() map[string]string {
+	out := maps.Clone(apps)
+	maps.Copy(out, panasonicApps)
+	return out
+}
+
+func Known(cmd string) bool {
+	_, ok := keys[cmd]
+	switch cmd {
+	case "connect", "apps", "status", "ui", "screenshot", "inspect", "launch", "search", "channel":
+		return true
+	}
+	return ok
+}
+
+func Level(s string) bool {
+	switch s {
+	case "none", "status", "ui", "screenshot", "inspect":
+		return true
+	}
+	return false
+}
+
+func action(cmd, arg string) (string, error) {
+	if code, ok := keys[cmd]; ok {
+		return fmt.Sprintf("input keyevent %d", code), nil
+	}
+	switch cmd {
+	case "channel":
+		if len(arg) == 1 && arg[0] >= '1' && arg[0] <= '9' {
+			return fmt.Sprintf("input keyevent %d", 7+arg[0]-'0'), nil
+		}
+	case "launch":
+		if app, ok := aliases()[arg]; ok {
+			return "am start -n " + app, nil
+		}
+	case "search":
+		if strings.TrimSpace(arg) != "" && utf8.RuneCountInString(arg) <= 160 {
+			q := strings.ReplaceAll(url.QueryEscape(arg), "+", "%20")
+			return "am start -a android.intent.action.VIEW -d 'youtube://search?q=" + q + "' -p com.amazon.firetv.youtube", nil
+		}
+	}
+	return "", errors.New("invalid argument")
+}
+
+const dumpsys = "dumpsys window | grep mCurrentFocus; dumpsys activity activities | grep mResumedActivity; dumpsys media_session"
+
+func (c *Client) screenshot() (Result, error) {
+	data, err := c.run("exec-out", "screencap", "-p")
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 {
+		return nil, errors.New("zero_bytes")
+	}
+	if !bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")) || !bytes.HasSuffix(data, []byte("IEND\xaeB\x60\x82")) {
+		return nil, errors.New("invalid_png")
+	}
+	f, err := os.CreateTemp("", "viera-*.png")
+	if err != nil {
+		return nil, err
+	}
+	_, err = f.Write(data)
+	if err = errors.Join(err, f.Close()); err != nil {
+		os.Remove(f.Name())
+		return nil, err
+	}
+	return Result{"path": f.Name(), "bytes": len(data)}, nil
+}
+
+func (c *Client) observe(level string, out Result) error {
+	if level == "ui" || level == "inspect" {
+		raw, err := c.run("exec-out", "uiautomator", "dump", "/dev/tty")
+		var ui Result
+		if err == nil {
+			ui, err = parseUI(raw)
+		}
+		if err != nil {
+			out["ui"], out["ui_error"] = nil, err.Error()
+		} else {
+			out["ui"] = ui
+		}
+	}
+	if level == "screenshot" || level == "inspect" {
+		img, err := c.screenshot()
+		if err != nil {
+			out["image"], out["image_error"] = nil, err.Error()
+		} else {
+			out["image"] = img
+		}
+	}
+	raw, err := c.run("shell", dumpsys)
+	if err == nil {
+		var state Result
+		state, err = status(string(raw))
+		maps.Copy(out, state)
+	}
+	if err != nil {
+		out["status_error"] = err.Error()
+	}
+	if ui, ok := out["ui"].(Result); ok && ui["package"] != out["package"] {
+		out["warning"] = "foreground mismatch; refresh before action"
+	}
+	missingUI, missingImage := out["ui"] == nil, out["image"] == nil
+	if err != nil ||
+		(level == "ui" && missingUI) ||
+		(level == "screenshot" && missingImage) ||
+		(level == "inspect" && missingImage && missingUI) {
+		return errors.New("observation incomplete")
+	}
+	return nil
+}
+
+var rejected = regexp.MustCompile(`Error:|Exception|unable to resolve|Error type`)
+
+func (c *Client) Execute(cmd string, args []string, after string, wait time.Duration, out Result) error {
+	if !Known(cmd) || !Level(after) || wait < 0 || wait > 30*time.Second {
+		return errors.New("invalid options")
+	}
+	needsArg := cmd == "channel" || cmd == "launch" || cmd == "search"
+	var arg string
+	if needsArg && len(args) == 1 {
+		arg = args[0]
+	} else if needsArg || len(args) != 0 {
+		return errors.New("unexpected or missing argument")
+	}
+	out["target"], out["connected"] = c.target, false
+	var request string
+	if cmd != "connect" && cmd != "apps" && !Level(cmd) {
+		var err error
+		request, err = action(cmd, arg)
+		if err != nil {
+			return err
+		}
+	}
+	if err := c.connect(); err != nil {
+		return err
+	}
+	out["connected"] = true
+	switch cmd {
+	case "connect":
+		return nil
+	case "apps":
+		data, err := c.run("shell", "pm list packages")
+		if err != nil {
+			return err
+		}
+		names := []string{}
+		for _, line := range strings.Split(string(data), "\n") {
+			if name, ok := strings.CutPrefix(line, "package:"); ok {
+				names = append(names, strings.TrimSuffix(name, "\r"))
+			}
+		}
+		sort.Strings(names)
+		out["apps"], out["aliases"] = names, aliases()
+		return nil
+	case "status", "ui", "screenshot", "inspect":
+		return c.observe(cmd, out)
+	}
+	out["delivery"] = "unknown"
+	reply, err := c.run("shell", request)
+	if err != nil {
+		return err
+	}
+	if rejected.Match(reply) {
+		out["delivery"] = "rejected"
+		return errors.New(prefix(string(reply), 400))
+	}
+	out["delivery"] = "sent"
+	if after == "none" {
+		return nil
+	}
+	time.Sleep(wait)
+	err = c.observe(after, out)
+	if cmd == "launch" {
+		pkg, _, _ := strings.Cut(aliases()[arg], "/")
+		out["foreground_matches"] = out["package"] == pkg
+	}
+	return err
+}

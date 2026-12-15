@@ -6,3 +6,7 @@ __pycache__/
 *.xml
 *.mkv
 *.log
+
+/bin/
+*.mp4
+*.webp
