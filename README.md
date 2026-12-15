@@ -10,7 +10,7 @@ mise exec -- go build -o bin/firetv ./cmd/firetv
 ./bin/firetv --help
 ```
 
-Go導入済みなら `go build -o bin/firetv ./cmd/firetv` だけでよい。リポジトリ直下の `./firetv` は移行前のPython版なので上書きしない。実行ファイルをPATHに入れる場合は `go install ./cmd/firetv` も利用できる。
+Go導入済みなら `go build -o bin/firetv ./cmd/firetv` だけでよい。実行ファイルをPATHに入れる場合は `go install ./cmd/firetv` も利用できる。
 
 ## 複数操作を確認する
 
@@ -52,14 +52,12 @@ export FIRETV_TARGET='<TVのIPv4>:5555'
 
 ## オフラインテスト
 
-Go版をビルド後、リポジトリ直下で実行する。移行期間中の比較にはPython 3.9以上を使用する。実機、adb、接続先設定は不要。
+リポジトリ直下で実行する。実機、adb、接続先設定は不要。
 
 ```sh
 gofmt -l cmd internal
 go vet ./...
 go test ./...
-python3 -m unittest -v
-python3 tests/compat.py
 ```
 
-`tests/compat.py` は一時ディレクトリに偽のadbを作り、両実装のJSON、終了コード、ADB引数と順序を照合する。
+`go test ./...` は偽のadbを使い、CLIのJSON、終了コード、ADB引数と呼び出し順序も検証する。

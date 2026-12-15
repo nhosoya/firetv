@@ -1,5 +1,4 @@
-__pycache__/
-*.py[cod]
+/firetv
 .DS_Store
 .env*
 *.png

@@ -11,12 +11,7 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
       - run: test -z "$(gofmt -l cmd internal)"
       - run: go vet ./...
       - run: go test ./...
       - run: go build -o bin/firetv ./cmd/firetv
-      - run: python3 -m unittest -v
-      - run: python3 tests/compat.py
