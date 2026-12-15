@@ -39,6 +39,17 @@ export FIRETV_TARGET='<TVのIPv4>:5555'
 - [移行方針、sequence設計、ロードマップ](docs/roadmap.md)
 - [開発・実機操作のルール](AGENTS.md)
 
+## 状態取得の使い分け
+
+```sh
+./bin/firetv app --timings
+./bin/firetv media
+./bin/firetv overview
+./bin/firetv sequence app media --after none --timings
+```
+
+前面だけなら `app`、電源・音量・前面・再生状態なら `overview` を使う。UIや放送バナーが必要なら `ui`、画像も必要なら `inspect`。[実機の計測結果](docs/devices.md)も参照。
+
 ## オフラインテスト
 
 Go版をビルド後、リポジトリ直下で実行する。移行期間中の比較にはPython 3.9以上を使用する。実機、adb、接続先設定は不要。

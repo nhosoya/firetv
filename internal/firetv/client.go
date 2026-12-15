@@ -40,9 +40,12 @@ func aliases() map[string]string {
 }
 
 func Known(cmd string) bool {
+	if cmd != "none" && Level(cmd) {
+		return true
+	}
 	_, ok := keys[cmd]
 	switch cmd {
-	case "power", "volume", "connect", "apps", "status", "ui", "screenshot", "inspect", "launch", "search", "channel", "hdmi":
+	case "power", "volume", "connect", "apps", "launch", "search", "channel", "hdmi":
 		return true
 	}
 	return ok
@@ -50,7 +53,7 @@ func Known(cmd string) bool {
 
 func Level(s string) bool {
 	switch s {
-	case "none", "status", "ui", "screenshot", "inspect":
+	case "none", "app", "media", "focus", "broadcast", "overview", "status", "ui", "screenshot", "inspect":
 		return true
 	}
 	return false
@@ -115,12 +118,14 @@ func (c *Client) screenshot() (Result, error) {
 }
 
 func (c *Client) observe(level string, out Result) error {
+	switch level {
+	case "app", "media", "focus", "broadcast":
+		return c.selective(level, out)
+	case "overview":
+		return c.overview(out)
+	}
 	if level == "ui" || level == "inspect" {
-		raw, err := c.run("exec-out", "uiautomator", "dump", "/dev/tty")
-		var ui Result
-		if err == nil {
-			ui, err = parseUI(raw)
-		}
+		ui, err := c.readUI()
 		if err != nil {
 			out["ui"], out["ui_error"] = nil, err.Error()
 		} else {
@@ -138,7 +143,7 @@ func (c *Client) observe(level string, out Result) error {
 	raw, err := c.run("shell", dumpsys)
 	if err == nil {
 		var state Result
-		state, err = status(string(raw))
+		state, err = c.state(string(raw), true)
 		maps.Copy(out, state)
 	}
 	if err != nil {
@@ -178,7 +183,7 @@ func (c *Client) Execute(cmd string, args []string, after string, wait time.Dura
 	}
 	time.Sleep(wait)
 	err = c.observe(after, out)
-	if cmd == "launch" {
+	if cmd == "launch" && after != "focus" && after != "broadcast" && after != "media" {
 		pkg, _, _ := strings.Cut(aliases()[op.arg], "/")
 		out["foreground_matches"] = out["package"] == pkg
 	}
@@ -248,7 +253,8 @@ func (c *Client) perform(op step, out Result) error {
 		sort.Strings(names)
 		out["apps"], out["aliases"] = names, aliases()
 		return nil
-	case "status", "ui", "screenshot", "inspect":
+	}
+	if Level(cmd) {
 		return c.observe(cmd, out)
 	}
 	out["delivery"] = "unknown"

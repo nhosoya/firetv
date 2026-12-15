@@ -16,6 +16,11 @@ Go版の例。Python版（`./firetv`）はPhase 1のコマンドのみ。以下�
 |---|---|
 | connect | 接続を確認。未接続なら接続して再確認 |
 | status | 前面ウィンドウ、再開中アプリ、前面のアクティブなメディアセッション |
+| app | 前面の package、activity、source を軽量取得。wait-app でも同じ問い合わせを使用 |
+| media | 前面以外も含むアクティブなセッションを package 付きで取得。description に動画タイトルが含まれる場合がある。空配列は不明 |
+| overview | status に power、volume、起動用別名 app（不明ならnull）を追加。UIや画像は取得しない |
+| focus | UI Automator のフォーカス要素と ui_package。要素がなければ focus はnull |
+| broadcast | VIERAの一時バナーから放送局・番組名・時間などを取得。バナーなしはnull。番組表は対象外 |
 | apps | 全パッケージと直接起動の別名 |
 | ui | XMLからフォーカス、ラベル、放送バナー、録画行、再生情報とstatusを取得 |
 | screenshot | Macの一時PNGのパスとstatus。0バイトは画像なし |
@@ -34,9 +39,9 @@ Go版の例。Python版（`./firetv`）はPhase 1のコマンドのみ。以下�
 | launch youtube / netflix / recordings / live | 指定した別名のアプリのみ起動 |
 | search '検索語' | YouTube検索URIの試行。プロフィール選択以降は未検証 |
 
-操作後は既定で status。--after none / status / ui / screenshot / inspect で変更できる。--wait は操作後の待機秒数（既定0.8、0〜30）。--timeout は各ADB呼び出しの上限秒数（既定15、最大120）。複数回分の合計はこれを超える。設定は --target または FIRETV_TARGET に所有する対象テレビのプライベートIPv4:ポートを指定する。ADBは FIRETV_ADB でパス変更可。対象を探索しない。IP再割当て時には接続先を確認する。
+操作後は既定で status。--after none / app / media / focus / broadcast / overview / status / ui / screenshot / inspect で変更できる。--wait は操作後の待機秒数（既定0.8、0〜30）。--timeout は各ADB呼び出しの上限秒数（既定15、最大120）。複数回分の合計はこれを超える。設定は --target または FIRETV_TARGET に所有する対象テレビのプライベートIPv4:ポートを指定する。ADBは FIRETV_ADB でパス変更可。対象を探索しない。IP再割当て時には接続先を確認する。
 
-出力は常にJSON（--json も可。ヘルプ・構文エラーは標準のテキスト）。終了値0はコマンド処理完了、1は取得・実行エラー、2は構文エラー。connected は操作前の接続確認結果。delivery が sent でもテレビでの効果は別途確認する。unknown は送信有無不明。自動再送せず、まず状態だけ確認する。起動時は foreground_matches を見る。status_error、ui_error、image_error は個別の失敗。inspect で image が null でも ui があれば利用できる。画像のみ要求して失敗した場合は終了値1でも他の状態を返す。画像がある場合も黒画面や一部分のみの場合がある。image.path は本人のみ読める一時ファイルで、不要になれば削除する。
+出力は常にJSON（--json も可。ヘルプ・構文エラーは標準のテキスト）。終了値0はコマンド処理完了、1は取得・実行エラー、2は構文エラー。connected は操作前の接続確認結果。delivery が sent でもテレビでの効果は別途確認する。unknown は送信有無不明。自動再送せず、まず状態だけ確認する。launch の後に前面アプリを観測する場合は foreground_matches を見る。status_error、ui_error、image_error は個別の失敗。inspect で image が null でも ui があれば利用できる。画像のみ要求して失敗した場合は終了値1でも他の状態を返す。画像がある場合も黒画面や一部分のみの場合がある。image.path は本人のみ読める一時ファイルで、不要になれば削除する。
 
 ui.recordings は表示範囲のみ。date はテレビ表示どおりで年なし、selected が選択行。グループ名のことがあり、決定のたびにタイトルを再確認する。ui.broadcast は一時バナー、ui.player は再生操作パネルから読む。ui.labels は最大80件。media はOS報告値であり、空配列は不明を意味する。取得は同時ではない。warning が出たら再取得し、見えない画面での決定、連打、購入、削除、予約・設定・アカウント変更はしない。メニューの決定キー自体は危険操作を判別しない。
 
@@ -86,7 +91,7 @@ Go版ではヘルプはstdout、構文エラーはstderr。実行失敗時もstd
 | `--interval 0.2` | 連続する操作の間隔。既定0.2秒、0〜30秒。繰り返しにも適用する。明示した待機や状態取得の前後には足さない |
 | `wait:2` | その位置で2秒待つ。0〜30秒で小数可 |
 | `wait-app:youtube` | launch と同じ別名を使い、前面パッケージが一致するまで約200ms間隔で確認。--timeout がこの手順全体の期限。コンテンツの読み込み完了までは判定しない |
-| `status` / `ui` / `screenshot` / `inspect` / `volume` / `power` / `apps` | その時点の結果を手順内に記録。実行は自動で続く。内容を判断してから次の操作を選ぶ場合はそこでコマンドを分ける |
+| `app` / `media` / `overview` / `focus` / `broadcast` / `status` / `ui` / `screenshot` / `inspect` / `volume` / `power` / `apps` | その時点の結果を手順内に記録。実行は自動で続く。内容を判断してから次の操作を選ぶ場合はそこでコマンドを分ける |
 | `--after` | 最終観測。既定status。末尾が電源オフなら `--after none` 推奨 |
 | `--wait` | 最後が操作で最終観測する場合だけ、その直前に待つ時間。既定0.8秒 |
 
@@ -95,3 +100,10 @@ Go版ではヘルプはstdout、構文エラーはstderr。実行失敗時もstd
 - `steps` は実行した順。展開後1始まりの `index`、`command`、必要なら `arg`、実行時は `ok`、`duration_ms`、送信時は `delivery` を含む。手順時間に操作間隔は含めない。全体の `duration_ms` は接続・待機・観測込み。
 - 最終観測は `final` に格納する。最後の手順の観測で足りる場合は再取得せず `final_step` にその番号を返す。例えば末尾がuiで既定のstatusなら、ui手順内の状態を参照する。
 - 実行エラーで終了値1。失敗した手順までの結果と `error` を返し、後続操作・最終観測は行わない。完了済みの操作は取り消されない。送達不明なら列全体を再実行しない。
+
+## 取得範囲と計測
+
+- 前面だけなら `app`、音量や電源も必要なら `overview`。後者は対象機で接続確認後のADB呼び出し1回で取得する。音量の形式が異なる機種では追加の問い合わせが発生する。各値の取得には時間差がある。
+- `app` と `status` は前面が不明なら電源を確認する。asleep の場合は成功として power に asleep、package に null を返す。起動中に前面を特定できない場合やADB切断はエラー。
+- `focus` と `broadcast` は返す情報を絞るが、XML取得には時間がかかる。両方必要なら `ui` を1回実行する。sequence の末尾が ui で --after focus の場合は final_step が指す手順の ui.focus を読む。
+- `--timings` は処理開始からJSON出力前までの elapsed_ms と、ADB呼び出しごとの adb_calls（operation、duration_ms、ok）を追加する。呼び出し時間はプロセス起動、通信、端末処理、転送を含む。ok はADBプロセスの成否を表し、画面上の効果や解析成功は保証しない。

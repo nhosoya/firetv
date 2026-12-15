@@ -35,21 +35,25 @@ func (c *Client) readVolume(reply []byte, out Result) error {
 		if err != nil {
 			return err
 		}
-		fields := map[string]string{}
-		for _, m := range musicField.FindAllStringSubmatch(string(data), -1) {
-			fields[m[1]] = m[2]
-		}
-		err = volumeValues([]string{fields["streamVolume"], fields["Min"], fields["Max"]}, out)
-		if err == nil && (fields["Muted"] == "true" || fields["Muted"] == "false") {
-			out["volume"].(Result)["muted"] = fields["Muted"] == "true"
-		}
-		return err
+		return parseMusic(data, out)
 	}
 	m := volumeReport.FindStringSubmatch(string(reply))
 	if m == nil {
 		return errors.New("volume unknown")
 	}
 	return volumeValues(m[1:], out)
+}
+
+func parseMusic(data []byte, out Result) error {
+	fields := map[string]string{}
+	for _, m := range musicField.FindAllStringSubmatch(string(data), -1) {
+		fields[m[1]] = m[2]
+	}
+	err := volumeValues([]string{fields["streamVolume"], fields["Min"], fields["Max"]}, out)
+	if err == nil && (fields["Muted"] == "true" || fields["Muted"] == "false") {
+		out["volume"].(Result)["muted"] = fields["Muted"] == "true"
+	}
+	return err
 }
 
 func volumeValues(fields []string, out Result) error {
@@ -81,6 +85,10 @@ func (c *Client) readControl(cmd string, out Result) error {
 	if err != nil {
 		return err
 	}
+	return parsePower(reply, out)
+}
+
+func parsePower(reply []byte, out Result) error {
 	m := wakefulness.FindSubmatch(reply)
 	if m == nil {
 		return errors.New("power state unknown")

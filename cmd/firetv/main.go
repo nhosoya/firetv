@@ -19,19 +19,22 @@ const usage = `Usage: firetv [options] COMMAND [ARG] [options]
     Steps: COMMAND[:ARG] | KEY:COUNT | wait:SECONDS | wait-app:ALIAS
   power [on|off|toggle] | volume [INDEX] | volume_up | volume_down | mute
   connect | status | apps | ui | screenshot | inspect
+  app | media | focus | broadcast | overview
   home | back | up | down | left | right | select | play | pause
   play_pause | stop | rewind | fast_forward | previous | next | skip_backward | skip_forward
   tv | terrestrial | bs | cs | guide | channel 1..12 | channel_up | channel_down
   input | hdmi 1..4 | menu | info | data | captions | audio_track | blue | red | green | yellow
   launch youtube|netflix|recordings|live | search QUERY
   --target IPv4:port (FIRETV_TARGET)    --json (default)
-  --after none|status|ui|screenshot|inspect (default status, power changes: none)
+  --timings (ADB and total elapsed milliseconds)
+  --after none|app|media|focus|broadcast|overview|status|ui|screenshot|inspect (default status, power changes: none)
   --wait seconds (default 0.8)         --timeout seconds (default 15)
 `
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	started := time.Now()
 	fs := flag.NewFlagSet("firetv", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprint(stderr, usage) }
@@ -40,6 +43,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	wait := fs.Float64("wait", 0.8, "")
 	timeout := fs.Float64("timeout", 15, "")
 	fs.Bool("json", false, "")
+	timings := fs.Bool("timings", false, "")
 	dry := fs.Bool("dry-run", false, "")
 	interval := fs.Float64("interval", 0.2, "")
 	// Parse each group of flags so callers can place them on either side of COMMAND.
@@ -60,7 +64,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 				fs.Usage()
 				return 2
 			}
-			if !strings.Contains(name, "=") && name != "json" && name != "dry-run" && len(args) > 1 {
+			if !strings.Contains(name, "=") && name != "json" && name != "timings" && name != "dry-run" && len(args) > 1 {
 				n++
 			}
 			if err := fs.Parse(args[:n]); err != nil {
@@ -111,12 +115,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 		default:
 			var client *firetv.Client
 			client, err = firetv.New(*target, adb, duration(*timeout))
+			if err == nil && *timings {
+				client.Measure(out)
+			}
 			if err == nil && plan != nil {
 				err = plan.Execute(client, out)
 			} else if err == nil {
 				err = client.Execute(cmd, positional[1:], *after, duration(*wait), out)
 			}
 		}
+	}
+	if *timings {
+		out["elapsed_ms"] = time.Since(started).Milliseconds()
 	}
 	code := 0
 	if err != nil {

@@ -134,3 +134,25 @@ func TestSequenceValidation(t *testing.T) {
 		t.Fatal("unexpected adb call")
 	}
 }
+
+func TestTimings(t *testing.T) {
+	adb := filepath.Join(t.TempDir(), "fake")
+	t.Setenv("FIRETV_ADB", adb)
+	t.Setenv("FIRETV_TARGET", "10.0.0.1:5555")
+	if err := os.WriteFile(adb, []byte(`#!/bin/sh
+case "$3 $4" in
+ 'get-state ') echo device ;;
+ 'shell input keyevent 3') exit 0 ;;
+ 'shell dumpsys window displays '*) echo 'mCurrentFocus=Window{x u0 example/.Main}' ;;
+ *) exit 9 ;;
+esac
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"--timings", "home", "--after", "app", "--wait", "0"}, &stdout, &stderr)
+	var out map[string]any
+	if code != 0 || json.Unmarshal(stdout.Bytes(), &out) != nil || out["elapsed_ms"] == nil || out["package"] != "example" || len(out["adb_calls"].([]any)) != 3 || strings.Contains(stdout.String(), "keyevent") {
+		t.Fatal(code, stdout.String(), stderr.String())
+	}
+}

@@ -91,3 +91,38 @@ func (c *Client) connect() error {
 	}
 	return nil
 }
+
+// Measure records operation names only. Arguments may contain personal data.
+func (c *Client) Measure(out Result) {
+	run := c.runContext
+	var calls []Result
+	c.runContext = func(ctx context.Context, args ...string) ([]byte, error) {
+		start := time.Now()
+		data, err := run(ctx, args...)
+		name := args[0]
+		if name == "exec-out" {
+			name = args[1]
+		}
+		if name == "shell" {
+			switch args[1] {
+			case appQuery:
+				name = "app"
+			case overviewQuery:
+				name = "overview"
+			case dumpsys:
+				name = "status"
+			case "dumpsys media_session":
+				name = "media"
+			case "dumpsys power":
+				name = "power"
+			case musicDump:
+				name = "audio"
+			default:
+				name = strings.Fields(args[1])[0]
+			}
+		}
+		calls = append(calls, Result{"operation": name, "duration_ms": time.Since(start).Milliseconds(), "ok": err == nil})
+		out["adb_calls"] = calls
+		return data, err
+	}
+}

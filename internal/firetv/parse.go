@@ -90,10 +90,14 @@ func media(raw, pkg string) []Result {
 	items := []Result{}
 	for _, block := range packages.Split(raw, -1)[1:] {
 		name, _, _ := strings.Cut(block, "\n")
-		if strings.TrimSpace(name) != pkg || !active.MatchString(block) {
+		name = strings.TrimSpace(name)
+		if name == "" || (pkg != "" && name != pkg) || !active.MatchString(block) {
 			continue
 		}
 		item := Result{"state": "unknown"}
+		if pkg == "" {
+			item["package"] = name
+		}
 		if m := playback.FindStringSubmatch(block); m != nil {
 			code, e1 := strconv.Atoi(m[1])
 			pos, e2 := strconv.ParseInt(m[2], 10, 64)

@@ -146,7 +146,16 @@ func covers(last, after string, result Result) bool {
 	if !Level(last) {
 		return false
 	}
-	if last == after || after == "status" {
+	if last == after {
+		return true
+	}
+	switch last {
+	case "status", "ui", "screenshot", "inspect", "overview":
+		if after == "app" || after == "status" {
+			return true
+		}
+	}
+	if (last == "ui" || last == "inspect") && result["ui"] != nil && (after == "broadcast" || after == "focus") {
 		return true
 	}
 	if last != "inspect" {
@@ -161,7 +170,7 @@ func (c *Client) waitApp(alias string, timeout time.Duration, out Result) error 
 	defer cancel()
 	for ctx.Err() == nil {
 		// During transitions neither grep may match. Only a transport error should stop polling.
-		raw, err := c.runContext(ctx, "shell", foreground+"; true")
+		raw, err := c.runContext(ctx, "shell", appQuery)
 		if ctx.Err() != nil {
 			break
 		}
