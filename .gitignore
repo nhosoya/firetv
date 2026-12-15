@@ -9,3 +9,10 @@
 /bin/
 *.mp4
 *.webp
+
+/apps/apple/Frameworks/
+/apps/apple/build/
+/apps/apple/Local.xcconfig
+DerivedData/
+xcuserdata/
+*.xcuserstate

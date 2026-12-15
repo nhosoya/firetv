@@ -1,0 +1,203 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		000000000000000000000D01 /* App/FireTV.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000B01 /* App/FireTV.swift */; };
+		000000000000000000000D02 /* App/Probe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000B02 /* App/Probe.swift */; };
+		000000000000000000000D03 /* Frameworks/FireTVCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000B03 /* Frameworks/FireTVCore.xcframework */; };
+		000000000000000000000D04 /* SwiftADB in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000E02 /* SwiftADB */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		000000000000000000000B01 /* App/FireTV.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/FireTV.swift; sourceTree = "<group>"; };
+		000000000000000000000B02 /* App/Probe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/Probe.swift; sourceTree = "<group>"; };
+		000000000000000000000B03 /* Frameworks/FireTVCore.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = Frameworks/FireTVCore.xcframework; sourceTree = "<group>"; };
+		000000000000000000000B04 /* FireTV.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = FireTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000B05 /* FireTV.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = FireTV.xcconfig; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		000000000000000000000C02 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000D03 /* Frameworks/FireTVCore.xcframework in Frameworks */,
+				000000000000000000000D04 /* SwiftADB in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		000000000000000000000A03 = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000B01 /* App/FireTV.swift */,
+				000000000000000000000B02 /* App/Probe.swift */,
+				000000000000000000000B03 /* Frameworks/FireTVCore.xcframework */,
+				000000000000000000000B05 /* FireTV.xcconfig */,
+				000000000000000000000A04 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		000000000000000000000A04 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000B04 /* FireTV.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		000000000000000000000A05 /* FireTV */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000A08 /* Build configuration list for PBXNativeTarget "FireTV" */;
+			buildPhases = (
+				000000000000000000000C01 /* Sources */,
+				000000000000000000000C02 /* Frameworks */,
+				000000000000000000000C03 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = FireTV;
+			packageProductDependencies = (
+				000000000000000000000E02 /* SwiftADB */,
+			);
+			productName = FireTV;
+			productReference = 000000000000000000000B04 /* FireTV.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		000000000000000000000A01 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+			};
+			buildConfigurationList = 000000000000000000000A02 /* Build configuration list for PBXProject "FireTV" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+				ja,
+			);
+			mainGroup = 000000000000000000000A03;
+			packageReferences = (
+				000000000000000000000E01 /* XCRemoteSwiftPackageReference "SwiftADB" */,
+			);
+			productRefGroup = 000000000000000000000A04 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				000000000000000000000A05 /* FireTV */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		000000000000000000000C03 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		000000000000000000000C01 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000D01 /* App/FireTV.swift in Sources */,
+				000000000000000000000D02 /* App/Probe.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		000000000000000000000A06 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		000000000000000000000A07 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			};
+			name = Release;
+		};
+		000000000000000000000A09 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 000000000000000000000B05 /* FireTV.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		000000000000000000000A10 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 000000000000000000000B05 /* FireTV.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		000000000000000000000A02 /* Build configuration list for PBXProject "FireTV" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				000000000000000000000A06 /* Debug */,
+				000000000000000000000A07 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000A08 /* Build configuration list for PBXNativeTarget "FireTV" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				000000000000000000000A09 /* Debug */,
+				000000000000000000000A10 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		000000000000000000000E01 /* XCRemoteSwiftPackageReference "SwiftADB" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/akshaynexus/SwiftADB.git";
+			requirement = {
+				kind = revision;
+				revision = 1044bec57ee3aef4b7c556fce2e76b24257769e5;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		000000000000000000000E02 /* SwiftADB */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 000000000000000000000E01 /* XCRemoteSwiftPackageReference "SwiftADB" */;
+			productName = SwiftADB;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 000000000000000000000A01 /* Project object */;
+}
