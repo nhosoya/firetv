@@ -100,3 +100,7 @@ TV-55Z95Aで対象アプリの前面化を確認後、`firetv observe --timings`
 | 録画一覧 | ui | true | true | 3.23秒 |
 
 YouTubeでは16ノード、ラベル0件のため画像取得に切り替わった。返されたパスのPNGは1920×1080、権限は0600。UI取得に2430ms、画像取得に2523msかかった。録画一覧では7行すべてのタイトルと日付、選択中の1行を取得した。adb_calls に screencap が含まれないことも確認した。
+
+### Netflix 起動後の observe
+
+TV-55Z95Aで `launch:netflix`、`wait-app:netflix`、`assert-app:netflix` に成功した。別々の試行で前面化から6秒後と20秒後に `observe --timings` を実行し、いずれもUIは6ノード、ラベル0件、識別可能なフォーカスなし、画像は `zero_bytes` だった。結果は `method: unavailable`、終了値1で、観測時間は順に2876ms、2871ms。前面アプリは確認できるが画面の内容は判別できない。プロフィール選択や動画再生は行っておらず、他の画面での取得可否や画像が空になる原因は未確認。
