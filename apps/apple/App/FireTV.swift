@@ -122,6 +122,7 @@ private struct VolumeEnvelope: Decodable {
 enum RemoteAction: Equatable {
     case connect, app, up, down, left, right, select, back, home
 
+    case wake, sleep
     case volumeUp, volumeDown, mute
     case playPause, stop, rewind, fastForward
     case menu, guide, tv, channelUp, channelDown
@@ -149,6 +150,8 @@ enum RemoteAction: Equatable {
         case .left: ("左", 21, "left")
         case .right: ("右", 22, "right")
         case .select: ("決定", 23, "select")
+        case .wake: ("電源を入れる", 224, "power:on")
+        case .sleep: ("スリープにする", 223, "power:off")
         case .volumeUp: ("音量を上げる", 24, "volume_up")
         case .volumeDown: ("音量を下げる", 25, "volume_down")
         case .mute: ("消音・解除", 164, "mute")
@@ -602,6 +605,7 @@ struct TVCandidate: Hashable {
         guard job != 0 else {throw LinkError.command}
         defer {FTRelease(job)}
         var volumeRead = false
+        var powerRead = false
         var previous: Int32 = 0
         while ticket == generation {
             try Task.checkCancellation()
@@ -639,6 +643,11 @@ struct TVCandidate: Hashable {
             case ["get-state"]:
                 guard await client.isConnectionEstablished() else {throw LinkError.connection}
                 answer = Data("device".utf8)
+            case ["shell", "dumpsys power"]:
+                // The app query checks standby when no foreground window exists.
+                guard step == .app, !powerRead else { throw LinkError.command }
+                powerRead = true
+                answer = try await read(client, "dumpsys power | grep mWakefulness=")
             case ["shell", RemoteAction.volumeCommand + " --get"]:
                 guard step == .volume(nil), !volumeRead else { throw LinkError.command }
                 volumeRead = true
@@ -823,6 +832,13 @@ struct TVCandidate: Hashable {
                 let r = try await perform(step, client, ticket, observe: test)
                 guard generation == ticket else { return }
                 guard let pkg = r.steps?.compactMap({$0.package}).last else {
+                    // A successful app observation can have no package in standby.
+                    if !test, step == .app, r.steps?.count == 1 {
+                        current = ""
+                        focus = ""
+                        message = "前面アプリがありません。スリープ中は電源ボタンから復帰できます"
+                        return
+                    }
                     throw moved ? LinkError.observation : LinkError.command
                 }
                 current = pkg
@@ -874,6 +890,8 @@ private struct RemotePanel: View {
     @StateObject private var guide = GuideStore()
     @State private var showGuide = false
     @State private var showVolume = false
+    @State private var showPower = false
+    @Environment(\.scenePhase) private var phase
     @State private var confirmForget = false
     @AppStorage("volumeShortcut") private var shortcut = -1
     @FocusState private var editing: Bool
@@ -929,7 +947,11 @@ private struct RemotePanel: View {
             VolumePanel(tv: tv, shortcut: $shortcut, send: send)
                 .presentationDetents([.medium, .large])
         }
+        .onChange(of: phase) { _, state in
+            if state == .background { showPower = false }
+        }
         .onChange(of: tv.connected) { _, _ in
+            showPower = false
             broadcast = false
             showVolume = false
             showGuide = false
@@ -964,20 +986,43 @@ private struct RemotePanel: View {
             .disabled(tv.busy)
             .accessibilityHint("EPG.pwから東京の番組表を取得します")
             if tv.connected {
-                Button { send(.app) } label: {
-                    Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
-                }
-                .accessibilityLabel(RemoteAction.app.label)
-                .disabled(tv.busy)
-            }
-            if tv.connected || tv.busy {
-                Button(role: .destructive) {
-                    tv.stopManually()
+                Menu {
+                    Button { send(.app) } label: {
+                        Label(RemoteAction.app.label, systemImage: "arrow.clockwise")
+                    }
+                    .disabled(tv.busy)
+                    Button(role: .destructive) { tv.stopManually() } label: {
+                        Label("切断", systemImage: "wifi.slash")
+                    }
                 } label: {
-                    Text(tv.connected ? "切断" : "中止").frame(minWidth: 48, minHeight: 44)
+                    Image(systemName: "ellipsis.circle").font(.title3).frame(width: 44, height: 44)
                 }
-                .buttonStyle(.bordered)
-                .tint(.red)
+                .accessibilityLabel("接続メニュー")
+                .accessibilityHint("前面アプリの更新とテレビからの切断")
+                Button { showPower = true } label: {
+                    Image(systemName: "power")
+                        .font(.title3.bold())
+                        .foregroundStyle(.red)
+                        .frame(width: 48, height: 48)
+                        .background(.red.opacity(0.16), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("テレビの電源")
+                .accessibilityHint("復帰またはスリープを選択します")
+                .accessibilityIdentifier("remote.power")
+                .disabled(tv.busy)
+                .confirmationDialog("テレビの電源", isPresented: $showPower, titleVisibility: .visible) {
+                    Button(RemoteAction.wake.label) { send(.wake) }
+                    Button(RemoteAction.sleep.label, role: .destructive) { send(.sleep) }
+                    Button("キャンセル", role: .cancel) {}
+                } message: {
+                    Text("スリープにするとテレビとの接続が切れる場合があります。")
+                }
+            } else if tv.busy {
+                Button("中止", role: .destructive) { tv.stopManually() }
+                    .frame(minHeight: 44)
+                    .buttonStyle(.bordered)
+                    .tint(.red)
             }
         }
     }
