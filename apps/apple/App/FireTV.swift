@@ -103,32 +103,54 @@ enum LinkError: LocalizedError {
 enum RemoteAction: String {
     case connect, app, up, down, left, right, select, back, home
 
-    var keyCommand: String? {
+    case volumeUp = "volume_up", volumeDown = "volume_down", mute
+    case playPause = "play_pause", stop, rewind, fastForward = "fast_forward"
+    case menu, guide, tv, channelUp = "channel_up", channelDown = "channel_down"
+    case terrestrial, bs, cs, info, captions, audio = "audio_track"
+
+    var isDirection: Bool {
         switch self {
-        case .connect, .app: nil
-        case .home: "input keyevent 3"
-        case .back: "input keyevent 4"
-        case .up: "input keyevent 19"
-        case .down: "input keyevent 20"
-        case .left: "input keyevent 21"
-        case .right: "input keyevent 22"
-        case .select: "input keyevent 23"
+        case .up, .down, .left, .right: true
+        default: false
         }
     }
 
-    var label: String {
+    // Keep this allowlist in sync with internal/firetv/client.go.
+    private var definition: (label: String, code: Int?) {
         switch self {
-        case .connect: "接続する"
-        case .app: "前面アプリを更新"
-        case .home: "ホーム"
-        case .back: "戻る"
-        case .up: "上"
-        case .down: "下"
-        case .left: "左"
-        case .right: "右"
-        case .select: "決定"
+        case .connect: ("接続する", nil)
+        case .app: ("前面アプリを更新", nil)
+        case .home: ("ホーム", 3)
+        case .back: ("戻る", 4)
+        case .up: ("上", 19)
+        case .down: ("下", 20)
+        case .left: ("左", 21)
+        case .right: ("右", 22)
+        case .select: ("決定", 23)
+        case .volumeUp: ("音量を上げる", 24)
+        case .volumeDown: ("音量を下げる", 25)
+        case .mute: ("消音・解除", 164)
+        case .playPause: ("再生・一時停止", 85)
+        case .stop: ("停止", 86)
+        case .rewind: ("早戻し", 89)
+        case .fastForward: ("早送り", 90)
+        case .menu: ("メニュー", 82)
+        case .guide: ("番組表", 172)
+        case .tv: ("テレビ放送", 170)
+        case .channelUp: ("チャンネル＋", 166)
+        case .channelDown: ("チャンネル−", 167)
+        case .terrestrial: ("地デジ", 236)
+        case .bs: ("BS", 238)
+        case .cs: ("CS", 239)
+        case .info: ("番組情報", 165)
+        case .captions: ("字幕", 175)
+        case .audio: ("音声切替", 222)
         }
     }
+
+    var label: String { definition.label }
+    var keyCommand: String? { definition.code.map { "input keyevent \($0)" } }
+
 }
 
 @MainActor final class Television: ObservableObject {
@@ -145,6 +167,8 @@ enum RemoteAction: String {
     @Published var connected = false
     @Published var busy = false
     @Published var failed = false
+    @Published private(set) var sendingDirections = false
+    @Published private var directions: [(action: RemoteAction, expires: ContinuousClock.Instant)] = []
     private var pendingKey: RemoteAction?
     private var link: AdbConnection?
     private var generation = 0
@@ -164,6 +188,8 @@ enum RemoteAction: String {
     func disconnect(_ error: LinkError? = nil) {
         guard connected || busy else { return }
         generation += 1
+        sendingDirections = false
+        directions.removeAll()
         deadline?.cancel()
         if let old = link {Task {await old.close()}}
         link = nil
@@ -204,8 +230,11 @@ enum RemoteAction: String {
         return data
     }
 
-    private func perform(_ step: RemoteAction, _ client: AdbConnection, _ ticket: Int) async throws -> Event.Result {
-        let tokens = step == .app ? ["app"] : [step.rawValue, step == .home ? "wait:2" : "wait:0.5", "app", "focus"]
+    private func perform(_ step: RemoteAction, _ client: AdbConnection, _ ticket: Int, observe: Bool = false) async throws -> Event.Result {
+        var tokens = [step.rawValue]
+        if observe && step != .app {
+            tokens += [step == .home ? "wait:2" : "wait:0.5", "app", "focus"]
+        }
         var bytes = Array(String(decoding:try JSONEncoder().encode(tokens),as:UTF8.self).utf8CString)
         var level = Array("none".utf8CString)
         let job = FTStart(&bytes,&level,20000)
@@ -243,8 +272,10 @@ enum RemoteAction: String {
                 guard await client.isConnectionEstablished() else {throw LinkError.connection}
                 answer = Data("device".utf8)
             case ["exec-out","uiautomator","dump","/dev/tty"]:
+                guard observe else { throw LinkError.command }
                 answer = try await read(client,"uiautomator dump /dev/tty")
             case ["shell", "dumpsys window displays | grep 'mCurrentFocus=Window' || { dumpsys window | grep mCurrentFocus; dumpsys activity activities | grep mResumedActivity; true; }"]:
+                guard observe || step == .app else { throw LinkError.command }
                 answer = try await read(client, args[1])
             default:
                 guard pendingKey == nil, let command = step.keyCommand, args == ["shell", command] else {
@@ -263,16 +294,66 @@ enum RemoteAction: String {
     func startIfRequested() async {
         guard !tapped, ProcessInfo.processInfo.environment["FIRETV_TEST"] == "navigation" else {return}
         tapped = true
-        await execute(.connect, test:true)
+        guard canSend(.connect) else { return }
+        busy = true
+        await run(.connect, test: true)
     }
 
-    func execute(_ key: RemoteAction, test: Bool = false) async {
-        guard !busy, connected == (key != .connect), !test || key == .connect else { return }
-        failed = false
-        if connected { message = key == .app ? "更新中…" : "「\(key.label)」を送信・確認中…" }
+    func canSend(_ action: RemoteAction) -> Bool {
+        guard connected == (action != .connect) else { return false }
+        return !busy || (sendingDirections && action.isDirection && directions.count < 4)
+    }
+
+    // Reserve the first tap synchronously so rapid taps cannot race to start two jobs.
+    func submit(_ action: RemoteAction) {
+        guard canSend(action) else { return }
+        if busy {
+            directions.append((action, .now + .milliseconds(800)))
+            return
+        }
         busy = true
+        sendingDirections = action.isDirection
         let ticket = generation
-        defer { if ticket == generation {busy = false;deadline?.cancel()} }
+        Task {
+            guard ticket == generation else { return }
+            await run(action, test: false)
+        }
+    }
+
+    private func sendKeys(_ first: RemoteAction, to client: AdbConnection, ticket: Int) async throws {
+        var action = first
+        current = ""
+        focus = ""
+        while ticket == generation {
+            watchdog(seconds: 5)
+            message = "「\(action.label)」を送信中…"
+            _ = try await perform(action, client, ticket)
+            guard ticket == generation else { return }
+            guard !directions.isEmpty else {
+                message = "「\(action.label)」を送信しました"
+                return
+            }
+            let next = directions.removeFirst()
+            guard next.expires > .now else {
+                directions.removeAll()
+                message = "通信が遅いため、待機中の操作を取り消しました"
+                return
+            }
+            action = next.action
+        }
+    }
+
+    private func run(_ key: RemoteAction, test: Bool) async {
+        failed = false
+        if key == .app { message = "更新中…" }
+        let ticket = generation
+        defer {
+            if ticket == generation {
+                busy = false
+                sendingDirections = false
+                deadline?.cancel()
+            }
+        }
         do {
             if key == .connect {
                 guard let address = IPv4Address(host) else {throw LinkError.address}
@@ -294,12 +375,16 @@ enum RemoteAction: String {
                 report("機種を確認しました")
             }
             guard let client = link, connected else {throw LinkError.connection}
-            let keys: [RemoteAction] = test ? [.app, .home, .right, .left] : [key == .connect ? .app : key]
+            if key.keyCommand != nil {
+                try await sendKeys(key, to: client, ticket: ticket)
+                return
+            }
+            let keys: [RemoteAction] = test ? [.app, .home, .right, .left] : [.app]
             for step in keys {
                 guard generation == ticket else {return}
                 watchdog(seconds:22)
                 let moved = step != .app
-                let r = try await perform(step,client,ticket)
+                let r = try await perform(step, client, ticket, observe: test)
                 guard generation == ticket else { return }
                 guard let pkg = r.steps?.compactMap({$0.package}).last else {
                     throw moved ? LinkError.observation : LinkError.command
@@ -316,8 +401,6 @@ enum RemoteAction: String {
             }
             if test {
                 report("実機テスト完了")
-            } else if key.keyCommand != nil {
-                message = "「\(key.label)」を送信しました。テレビ画面を確認してください。"
             } else {
                 message = "前面アプリを更新しました"
             }
@@ -334,7 +417,7 @@ struct Control: View {
 
     var body: some View {
         RemotePanel(tv: tv) { action in
-            Task { await tv.execute(action) }
+            tv.submit(action)
         }
         .task { await tv.startIfRequested() }
         .onChange(of: phase) { _, state in
@@ -380,8 +463,6 @@ private struct RemotePanel: View {
                     if !wide { Spacer(minLength: 0) }
                     if tv.connected {
                         keypad
-                            .disabled(tv.busy)
-                            .opacity(tv.busy ? 0.55 : 1)
                     }
                 }
                 .padding(16)
@@ -528,6 +609,7 @@ private struct RemotePanel: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(!tv.canSend(action))
         .accessibilityLabel(action.label)
         .accessibilityIdentifier("remote.\(action.rawValue)")
         .accessibilityHint(action == .select ? "テレビで選択先を確認してから実行してください" : "")
