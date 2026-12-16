@@ -86,9 +86,10 @@ struct Dashboard: View {
 }
 
 enum LinkError: LocalizedError {
-    case address, model, command, timeout, connection, observation, rejected
+    case address, model, command, timeout, connection, observation, rejected, volume
     var errorDescription: String? {
         switch self {
+        case .volume: "音量を取得できません。テレビの音量表示を確認してください"
         case .rejected: "テレビがキー操作を拒否しました。再送せず切断しました"
         case .observation: "キーは送信済みです。画面の変化を確認できず切断しました"
         case .address: "テレビのプライベートIPv4アドレスを確認してください"
@@ -100,13 +101,30 @@ enum LinkError: LocalizedError {
     }
 }
 
-enum RemoteAction: String {
+struct StreamVolume: Decodable, Equatable {
+    let current, min, max: Int
+    let muted: Bool?
+    var range: ClosedRange<Int> { min...max }
+}
+
+// Decode the extra field here so the shared diagnostic decoder stays unchanged.
+private struct VolumeEnvelope: Decodable {
+    struct Result: Decodable {
+        struct Step: Decodable { let volume: StreamVolume? }
+        let steps: [Step]
+    }
+    let result: Result
+}
+
+enum RemoteAction: Equatable {
     case connect, app, up, down, left, right, select, back, home
 
-    case volumeUp = "volume_up", volumeDown = "volume_down", mute
-    case playPause = "play_pause", stop, rewind, fastForward = "fast_forward"
-    case menu, guide, tv, channelUp = "channel_up", channelDown = "channel_down"
-    case terrestrial, bs, cs, info, captions, audio = "audio_track"
+    case volumeUp, volumeDown, mute
+    case playPause, stop, rewind, fastForward
+    case menu, guide, tv, channelUp, channelDown
+    case terrestrial, bs, cs, info, captions, audio
+
+    case volume(Int?)
 
     var isDirection: Bool {
         switch self {
@@ -116,40 +134,50 @@ enum RemoteAction: String {
     }
 
     // Keep this allowlist in sync with internal/firetv/client.go.
-    private var definition: (label: String, code: Int?) {
+    private var definition: (label: String, code: Int?, token: String) {
         switch self {
-        case .connect: ("接続する", nil)
-        case .app: ("前面アプリを更新", nil)
-        case .home: ("ホーム", 3)
-        case .back: ("戻る", 4)
-        case .up: ("上", 19)
-        case .down: ("下", 20)
-        case .left: ("左", 21)
-        case .right: ("右", 22)
-        case .select: ("決定", 23)
-        case .volumeUp: ("音量を上げる", 24)
-        case .volumeDown: ("音量を下げる", 25)
-        case .mute: ("消音・解除", 164)
-        case .playPause: ("再生・一時停止", 85)
-        case .stop: ("停止", 86)
-        case .rewind: ("早戻し", 89)
-        case .fastForward: ("早送り", 90)
-        case .menu: ("メニュー", 82)
-        case .guide: ("番組表", 172)
-        case .tv: ("テレビ放送", 170)
-        case .channelUp: ("チャンネル＋", 166)
-        case .channelDown: ("チャンネル−", 167)
-        case .terrestrial: ("地デジ", 236)
-        case .bs: ("BS", 238)
-        case .cs: ("CS", 239)
-        case .info: ("番組情報", 165)
-        case .captions: ("字幕", 175)
-        case .audio: ("音声切替", 222)
+        case .connect: ("接続する", nil, "connect")
+        case .app: ("前面アプリを更新", nil, "app")
+        case .home: ("ホーム", 3, "home")
+        case .back: ("戻る", 4, "back")
+        case .up: ("上", 19, "up")
+        case .down: ("下", 20, "down")
+        case .left: ("左", 21, "left")
+        case .right: ("右", 22, "right")
+        case .select: ("決定", 23, "select")
+        case .volumeUp: ("音量を上げる", 24, "volume_up")
+        case .volumeDown: ("音量を下げる", 25, "volume_down")
+        case .mute: ("消音・解除", 164, "mute")
+        case .playPause: ("再生・一時停止", 85, "play_pause")
+        case .stop: ("停止", 86, "stop")
+        case .rewind: ("早戻し", 89, "rewind")
+        case .fastForward: ("早送り", 90, "fast_forward")
+        case .menu: ("メニュー", 82, "menu")
+        case .guide: ("番組表", 172, "guide")
+        case .tv: ("テレビ放送", 170, "tv")
+        case .channelUp: ("チャンネル＋", 166, "channel_up")
+        case .channelDown: ("チャンネル−", 167, "channel_down")
+        case .terrestrial: ("地デジ", 236, "terrestrial")
+        case .bs: ("BS", 238, "bs")
+        case .cs: ("CS", 239, "cs")
+        case .info: ("番組情報", 165, "info")
+        case .captions: ("字幕", 175, "captions")
+        case .audio: ("音声切替", 222, "audio_track")
+        case .volume(let value):
+            if let value { ("音量 \(value)", nil, "volume:\(value)") }
+            else { ("音量を確認", nil, "volume") }
         }
     }
 
+    var rawValue: String { definition.token }
     var label: String { definition.label }
-    var keyCommand: String? { definition.code.map { "input keyevent \($0)" } }
+    static let volumeCommand = "cmd media_session volume --stream 3"
+    var keyCommand: String? {
+        if case .volume(let value?) = self {
+            return "\(Self.volumeCommand) --set \(value) --get"
+        }
+        return definition.code.map { "input keyevent \($0)" }
+    }
 
 }
 
@@ -189,6 +217,7 @@ enum RemoteAction: String {
     @Published var connected = false
     @Published var busy = false
     @Published var failed = false
+    @Published var volume: StreamVolume?
     @Published private(set) var sendingDirections = false
     @Published private var directions: [(action: RemoteAction, expires: ContinuousClock.Instant)] = []
     private var pendingKey: RemoteAction?
@@ -210,6 +239,7 @@ enum RemoteAction: String {
     func disconnect(_ error: LinkError? = nil) {
         guard connected || busy else { return }
         generation += 1
+        volume = nil
         sendingDirections = false
         directions.removeAll()
         deadline?.cancel()
@@ -262,6 +292,7 @@ enum RemoteAction: String {
         let job = FTStart(&bytes,&level,20000)
         guard job != 0 else {throw LinkError.command}
         defer {FTRelease(job)}
+        var volumeRead = false
         var previous: Int32 = 0
         while ticket == generation {
             try Task.checkCancellation()
@@ -283,6 +314,12 @@ enum RemoteAction: String {
                         throw LinkError.command
                     }
                 }
+                if case .volume = step {
+                    guard result.ok,
+                          let reading = try? JSONDecoder().decode(VolumeEnvelope.self, from: data).result.steps.first?.volume,
+                          reading.min >= 0, reading.max >= reading.min else { throw LinkError.volume }
+                    volume = reading
+                }
                 guard result.ok else {throw LinkError.command}
                 return result
             }
@@ -293,6 +330,13 @@ enum RemoteAction: String {
             case ["get-state"]:
                 guard await client.isConnectionEstablished() else {throw LinkError.connection}
                 answer = Data("device".utf8)
+            case ["shell", RemoteAction.volumeCommand + " --get"]:
+                guard step == .volume(nil), !volumeRead else { throw LinkError.command }
+                volumeRead = true
+                answer = try await read(client, args[1])
+            case ["shell", "dumpsys audio | sed -n '/^- STREAM_MUSIC:/,/^-/p'"]:
+                guard case .volume = step, volumeRead || pendingKey == step else { throw LinkError.command }
+                answer = try await read(client, args[1])
             case ["exec-out","uiautomator","dump","/dev/tty"]:
                 guard observe else { throw LinkError.command }
                 answer = try await read(client,"uiautomator dump /dev/tty")
@@ -398,6 +442,27 @@ enum RemoteAction: String {
                 report("機種を確認しました")
             }
             guard let client = link, connected else {throw LinkError.connection}
+            if case .volume(let target) = key {
+                watchdog(seconds: 8)
+                volume = nil
+                message = "音量を確認中…"
+                _ = try await perform(.volume(nil), client, ticket)
+                guard ticket == generation, let reading = volume else { return }
+                if let target {
+                    guard reading.range.contains(target) else {
+                        message = "音量は \(reading.min)〜\(reading.max) の範囲で指定してください"
+                        return
+                    }
+                    if reading.current != target {
+                        message = "音量 \(target) を指定中…"
+                        _ = try await perform(key, client, ticket)
+                        guard ticket == generation else { return }
+                    }
+                }
+                if let volume { message = "音量 \(volume.current) / \(volume.max)" }
+                return
+            }
+            if [.mute, .volumeUp, .volumeDown].contains(key) { volume = nil }
             if key.keyCommand != nil {
                 try await sendKeys(key, to: client, ticket: ticket)
                 return
@@ -429,6 +494,10 @@ enum RemoteAction: String {
             }
         } catch {
             guard ticket == generation else {return}
+            if case LinkError.volume = error, pendingKey == nil {
+                message = LinkError.volume.localizedDescription
+                return
+            }
             disconnect(error as? LinkError ?? .connection)
         }
     }
@@ -453,6 +522,8 @@ private struct RemotePanel: View {
     @ObservedObject var tv: Television
     let send: (RemoteAction) -> Void
     @State private var broadcast = false
+    @State private var showVolume = false
+    @AppStorage("volumeShortcut") private var shortcut = -1
     @FocusState private var editing: Bool
 
     private var state: String {
@@ -499,7 +570,14 @@ private struct RemotePanel: View {
         }
         .background(Color(red: 0.045, green: 0.08, blue: 0.13).ignoresSafeArea())
         .tint(.mint)
-        .onChange(of: tv.connected) { _, _ in broadcast = false }
+        .sheet(isPresented: $showVolume) {
+            VolumePanel(tv: tv, shortcut: $shortcut, send: send)
+                .presentationDetents([.medium, .large])
+        }
+        .onChange(of: tv.connected) { _, _ in
+            broadcast = false
+            showVolume = false
+        }
         .onChange(of: tv.message) { _, message in
             if !tv.busy || !tv.fingerprint.isEmpty {
                 AccessibilityNotification.Announcement(message).post()
@@ -651,6 +729,22 @@ private struct RemotePanel: View {
             }
             HStack {
                 key(.volumeDown, "speaker.minus.fill")
+                Button {
+                    showVolume = true
+                    send(.volume(nil))
+                } label: {
+                    Label("音量", systemImage: "slider.horizontal.3")
+                        .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 48)
+                }
+                .disabled(tv.busy)
+                if shortcut >= 0 {
+                    Button { send(.volume(shortcut)) } label: {
+                        Text("★ \(shortcut)").bold().frame(maxWidth: .infinity, minHeight: 48)
+                            .background(.mint.opacity(0.13), in: RoundedRectangle(cornerRadius: 18))
+                    }
+                    .disabled(tv.busy)
+                    .accessibilityLabel("音量を\(shortcut)に設定")
+                }
                 key(.volumeUp, "speaker.plus.fill")
             }
         }
@@ -706,3 +800,60 @@ private struct RemotePanel: View {
 #Preview("接続中") { remotePreview(busy: true) }
 #Preview("操作可能") { remotePreview(connected: true) }
 #Preview("エラー") { remotePreview(failed: true) }
+
+private struct VolumePanel: View {
+    @ObservedObject var tv: Television
+    @Binding var shortcut: Int
+    let send: (RemoteAction) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var chosen: Int?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("音量を指定").font(.title2.bold())
+                    Spacer()
+                    Button("閉じる") { dismiss() }.frame(minHeight: 44)
+                }
+                if let volume = tv.volume {
+                    let value = min(volume.max, max(volume.min, chosen ?? volume.current))
+                    Text("現在 \(volume.current) / \(volume.max)" + (volume.muted == true ? " ・ 消音中" : ""))
+                        .foregroundStyle(.secondary)
+                    Stepper(value: Binding(get: { value }, set: { chosen = $0 }), in: volume.range) {
+                        Text("\(value)").font(.largeTitle.bold()).monospacedDigit()
+                    }
+                    if volume.min < volume.max {
+                        Slider(value: Binding(get: { Double(value) }, set: { chosen = Int($0.rounded()) }),
+                               in: Double(volume.min)...Double(volume.max), step: 1)
+                            .accessibilityLabel("指定する音量")
+                    }
+                    Button {
+                        send(.volume(value))
+                        dismiss()
+                    } label: {
+                        Text("音量を \(value) にする").bold().frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Button(shortcut == value ? "ショートカットを削除" : "★ \(value) をリモコンに保存") {
+                        shortcut = shortcut == value ? -1 : value
+                        dismiss()
+                    }
+                    .frame(minHeight: 44)
+                } else if tv.busy {
+                    ProgressView("音量を確認中…")
+                } else {
+                    Text(tv.message)
+                    Button("再取得") { send(.volume(nil)) }
+                }
+                Text("メディア音量の値です。テレビや外部スピーカーの表示と異なる場合があります。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            .padding(22)
+        }
+        .tint(.mint)
+        #if os(macOS)
+        .frame(width: 400, height: 440)
+        #endif
+    }
+}
