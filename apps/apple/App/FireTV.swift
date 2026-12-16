@@ -3,6 +3,7 @@ import FireTVCore
 import SwiftADB
 import Network
 import CryptoKit
+import Security
 
 @main struct FireTV: App {
     var body: some Scene {
@@ -86,10 +87,11 @@ struct Dashboard: View {
 }
 
 enum LinkError: LocalizedError {
-    case address, model, command, timeout, connection, observation, rejected, volume, expired
+    case identity, address, model, command, timeout, connection, observation, rejected, volume, expired
     var errorDescription: String? {
         switch self {
         case .expired: "番組が終了したため、選局を中止しました"
+        case .identity: "接続鍵を利用できません。端末のロックを解除してから再度お試しください"
         case .volume: "音量を取得できません。テレビの音量表示を確認してください"
         case .rejected: "テレビがキー操作を拒否しました。再送せず切断しました"
         case .observation: "キーは送信済みです。画面の変化を確認できず切断しました"
@@ -185,6 +187,53 @@ enum RemoteAction: Equatable {
 
 }
 
+#if os(iOS)
+// Store the private SecKey itself. No export to UserDefaults, files, or iCloud.
+private enum RemoteIdentity {
+    private static var query: [String: Any] {
+        [kSecClass as String: kSecClassKey,
+         kSecAttrKeyClass as String: kSecAttrKeyClassPrivate,
+         kSecAttrKeyType as String: kSecAttrKeyTypeRSA,
+         kSecAttrApplicationTag as String: Data("FireTV.adb.identity.v1".utf8)]
+    }
+
+    static func loadOrCreate() throws -> KeyPair {
+        var request = query
+        request[kSecReturnRef as String] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(request as CFDictionary, &result)
+        let key: SecKey
+        if status == errSecSuccess, let result, CFGetTypeID(result) == SecKeyGetTypeID() {
+            key = result as! SecKey
+        } else if status == errSecItemNotFound {
+            let attributes: [String: Any] = [
+                kSecAttrKeyType as String: kSecAttrKeyTypeRSA,
+                kSecAttrKeySizeInBits as String: 2048,
+                kSecPrivateKeyAttrs as String: [
+                    kSecAttrApplicationTag as String: Data("FireTV.adb.identity.v1".utf8),
+                    kSecAttrIsPermanent as String: true,
+                    kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+                ] as [String: Any]
+            ]
+            guard let created = SecKeyCreateRandomKey(attributes as CFDictionary, nil) else {
+                throw LinkError.identity
+            }
+            key = created
+        } else {
+            // A locked or unavailable keychain is not a reason to change identity.
+            throw LinkError.identity
+        }
+        guard let pub = SecKeyCopyPublicKey(key) else { throw LinkError.identity }
+        return KeyPair(privateKey: key, publicKey: pub)
+    }
+
+    static func forget() throws {
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw LinkError.identity }
+    }
+}
+#endif
+
 @MainActor final class Television: ObservableObject {
     @Published var host: String
 
@@ -213,6 +262,19 @@ enum RemoteAction: Equatable {
         history = [host] + history.filter { $0 != host }.prefix(4)
         defaults.set(history, forKey: Self.historyKey)
     }
+
+    #if os(iOS)
+    func forgetIdentity() {
+        guard !connected, !busy else { return }
+        do {
+            try RemoteIdentity.forget()
+            clearHistory()
+            message = "この端末の接続鍵と履歴を削除しました"
+        } catch {
+            message = LinkError.identity.localizedDescription
+        }
+    }
+    #endif
 
     @Published var message = "同じWi-Fiのテレビに接続してください"
     @Published var fingerprint = ""
@@ -435,13 +497,17 @@ enum RemoteAction: Equatable {
                 let octets = Array(address.rawValue)
                 guard octets[0] == 10 || (octets[0] == 172 && (16...31).contains(octets[1])) ||
                     (octets[0] == 192 && octets[1] == 168) else {throw LinkError.address}
+                #if os(iOS)
+                let pair = try test ? KeyPair.generate() : RemoteIdentity.loadOrCreate()
+                #else
                 let pair = try KeyPair.generate()
+                #endif
                 let pub = try AndroidPubkey.encode(publicKey:pair.publicKey)
                 fingerprint = Insecure.MD5.hash(data:pub).map{String(format:"%02X",$0)}.joined(separator:":")
                 let client = AdbConnection(host:host,port:5555,keyPair:pair,api:30,deviceName:"FireTV-iPhone")
                 link = client
                 watchdog(seconds:180)
-                report("テレビで一時的に接続を許可してください")
+                message = "接続中です。テレビに確認が出たら指紋を照合してください"
                 guard try await client.connect(timeout:160),ticket == generation else {throw LinkError.connection}
                 let data = try await read(client,"getprop ro.product.model")
                 guard ticket == generation, String(decoding:data,as:UTF8.self).trimmingCharacters(in:.whitespacesAndNewlines) == "AFTTOR001" else {throw LinkError.model}
@@ -560,6 +626,7 @@ private struct RemotePanel: View {
     @StateObject private var guide = GuideStore()
     @State private var showGuide = false
     @State private var showVolume = false
+    @State private var confirmForget = false
     @AppStorage("volumeShortcut") private var shortcut = -1
     @FocusState private var editing: Bool
 
@@ -692,8 +759,13 @@ private struct RemotePanel: View {
             if !tv.fingerprint.isEmpty {
                 Text("接続鍵の指紋").font(.headline)
                 Text(tv.fingerprint).font(.body.monospaced()).textSelection(.enabled)
-                Text("テレビの指紋と一致したら「常に許可」は選ばずに許可してください。切断時に鍵を破棄します。")
+                #if os(iOS)
+                Text("自分のテレビで指紋が一致した場合のみ許可してください。「常に許可」を選ぶと、この端末の鍵で次回からもADB接続できます。")
                     .font(.footnote)
+                #else
+                Text("指紋が一致したら今回だけ許可してください。切断時に鍵を破棄します。")
+                    .font(.footnote)
+                #endif
             } else if !tv.busy {
                 Button {
                     editing = false
@@ -705,6 +777,17 @@ private struct RemotePanel: View {
                 .buttonStyle(.borderedProminent)
                 .foregroundStyle(.black)
                 .disabled(tv.host.isEmpty)
+                #if os(iOS)
+                Button("接続鍵と履歴を削除", role: .destructive) { confirmForget = true }
+                    .font(.footnote)
+                    .frame(minHeight: 44)
+                    .confirmationDialog("この端末のADB接続鍵と履歴を削除しますか？", isPresented: $confirmForget,
+                                        titleVisibility: .visible) {
+                        Button("削除する", role: .destructive) { tv.forgetIdentity() }
+                    } message: {
+                        Text("テレビ側の許可リストは変わりません。次の接続には新しい鍵の承認が必要です。")
+                    }
+                #endif
             }
         }
     }
@@ -844,7 +927,7 @@ private struct RemotePanel: View {
         tv.message = "接続しました"
     } else if busy {
         tv.fingerprint = Array(repeating: "AB", count: 16).joined(separator: ":")
-        tv.message = "テレビで一時的に接続を許可してください"
+        tv.message = "テレビに確認が出たら指紋を照合してください"
     }
     return RemotePanel(tv: tv, send: { _ in }).preferredColorScheme(.dark)
 }
