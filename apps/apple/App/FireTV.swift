@@ -402,7 +402,7 @@ enum RemoteAction: String {
             if test {
                 report("実機テスト完了")
             } else {
-                message = "前面アプリを更新しました"
+                message = key == .connect ? "接続しました" : "前面アプリ：\(current)"
             }
         } catch {
             guard ticket == generation else {return}
@@ -429,12 +429,12 @@ struct Control: View {
 private struct RemotePanel: View {
     @ObservedObject var tv: Television
     let send: (RemoteAction) -> Void
-    @State private var showDetails = false
+    @State private var broadcast = false
     @FocusState private var editing: Bool
 
     private var state: String {
         if tv.failed { return "エラー・未接続" }
-        if tv.connected { return tv.busy ? "接続済み・処理中" : "接続済み" }
+        if tv.connected { return "接続済み" }
         return tv.busy ? "接続中" : "未接続"
     }
 
@@ -454,7 +454,10 @@ private struct RemotePanel: View {
                             .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
                             .accessibilityIdentifier("remote.status")
                         if tv.connected {
-                            details(wide: wide)
+                            if wide {
+                                details
+                                broadcastKeys
+                            }
                         } else {
                             connection
                         }
@@ -462,7 +465,7 @@ private struct RemotePanel: View {
                     .frame(maxWidth: .infinity)
                     if !wide { Spacer(minLength: 0) }
                     if tv.connected {
-                        keypad
+                        keypad(wide: wide)
                     }
                 }
                 .padding(16)
@@ -473,7 +476,7 @@ private struct RemotePanel: View {
         }
         .background(Color(red: 0.045, green: 0.08, blue: 0.13).ignoresSafeArea())
         .tint(.mint)
-        .onChange(of: tv.connected) { _, _ in showDetails = false }
+        .onChange(of: tv.connected) { _, _ in broadcast = false }
         .onChange(of: tv.message) { _, message in
             if !tv.busy || !tv.fingerprint.isEmpty {
                 AccessibilityNotification.Announcement(message).post()
@@ -486,12 +489,19 @@ private struct RemotePanel: View {
             VStack(alignment: .leading, spacing: 6) {
                 Label("Fire TV", systemImage: "tv").font(.title.bold())
                 HStack {
-                    if tv.busy { ProgressView().controlSize(.small).accessibilityHidden(true) }
+                    if tv.busy && !tv.connected { ProgressView().controlSize(.small).accessibilityHidden(true) }
                     Text(state).font(.subheadline.bold())
                 }
                 .foregroundStyle(tv.connected ? Color.mint : .secondary)
             }
             Spacer()
+            if tv.connected {
+                Button { send(.app) } label: {
+                    Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
+                }
+                .accessibilityLabel(RemoteAction.app.label)
+                .disabled(tv.busy)
+            }
             if tv.connected || tv.busy {
                 Button(role: .destructive) {
                     tv.disconnect()
@@ -499,6 +509,7 @@ private struct RemotePanel: View {
                     Text(tv.connected ? "切断" : "中止").frame(minWidth: 48, minHeight: 44)
                 }
                 .buttonStyle(.bordered)
+                .tint(.red)
             }
         }
     }
@@ -532,84 +543,106 @@ private struct RemotePanel: View {
         }
     }
 
-    private var foreground: some View {
+    private var details: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(tv.current).font(.callout.monospaced())
+            Text("前面アプリ").font(.headline)
+            Text(tv.current.isEmpty ? "更新ボタンで確認" : tv.current)
+                .font(.callout.monospaced())
             if !tv.focus.isEmpty { Text(tv.focus).font(.footnote) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 8)
-    }
-
-    private func details(wide: Bool) -> some View {
-        HStack {
-            if wide {
-                VStack(alignment: .leading) {
-                    Text("前面アプリ").font(.headline)
-                    foreground
-                }
-                .padding(.vertical, 10)
-            } else {
-                DisclosureGroup("前面アプリ", isExpanded: $showDetails) { foreground }
-            }
-            Spacer()
-            Button { send(.app) } label: {
-                Image(systemName: "arrow.clockwise").frame(width: 48, height: 48)
-            }
-            .accessibilityLabel(RemoteAction.app.label)
-            .disabled(tv.busy)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 6)
+        .padding(14)
         .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
     }
 
-    private var keypad: some View {
-        VStack(spacing: 18) {
-            Grid(horizontalSpacing: 8, verticalSpacing: 8) {
-                GridRow {
-                    key(.up, "chevron.up").gridCellColumns(3)
-                }
-                GridRow {
-                    key(.left, "chevron.left")
-                    key(.select, nil)
-                    key(.right, "chevron.right")
-                }
-                GridRow {
-                    key(.down, "chevron.down").gridCellColumns(3)
-                }
+    private var broadcastKeys: some View {
+        VStack(spacing: 8) {
+            HStack {
+                key(.tv)
+                key(.guide)
             }
-            HStack(spacing: 12) {
-                key(.back, "arrow.uturn.backward")
-                key(.home, "house.fill")
+            HStack {
+                key(.channelDown)
+                key(.channelUp)
+            }
+            HStack {
+                key(.terrestrial)
+                key(.bs)
+                key(.cs)
+            }
+            HStack {
+                key(.info)
+                key(.captions)
+                key(.audio)
             }
         }
-        .frame(maxWidth: 340)
     }
 
-    private func key(_ action: RemoteAction, _ icon: String?) -> some View {
-        let wide = action == .back || action == .home
-        let vertical = action == .up || action == .down
+    private func keypad(wide: Bool) -> some View {
+        VStack(spacing: 10) {
+            if !wide {
+                Picker("操作パネル", selection: $broadcast) {
+                    Text("リモコン").tag(false)
+                    Text("テレビ放送").tag(true)
+                }
+                .pickerStyle(.segmented)
+            }
+            if broadcast && !wide {
+                broadcastKeys
+            } else {
+                Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+                    GridRow {
+                        key(.menu, "line.3.horizontal")
+                        key(.up, "chevron.up")
+                        key(.mute, "speaker.slash.fill")
+                    }
+                    GridRow {
+                        key(.left, "chevron.left")
+                        key(.select)
+                        key(.right, "chevron.right")
+                    }
+                    GridRow {
+                        key(.back, "arrow.uturn.backward")
+                        key(.down, "chevron.down")
+                        key(.home, "house.fill")
+                    }
+                }
+            }
+            HStack {
+                key(.rewind, "backward.fill")
+                key(.playPause, "playpause.fill")
+                key(.stop, "stop.fill")
+                key(.fastForward, "forward.fill")
+            }
+            HStack {
+                key(.volumeDown, "speaker.minus.fill")
+                key(.volumeUp, "speaker.plus.fill")
+            }
+        }
+        .frame(maxWidth: 360)
+    }
+
+    private func key(_ action: RemoteAction, _ icon: String? = nil) -> some View {
+        let primary = action.isDirection || action == .select
         return Button {
             send(action)
         } label: {
             Group {
-                if wide, let icon {
-                    Label(action.label, systemImage: icon).font(.headline)
-                } else if let icon {
+                if let icon {
                     Image(systemName: icon).font(.title2.bold())
                 } else {
-                    Text(action.label).font(.title3.bold())
+                    Text(action.label).font(primary ? .title3.bold() : .subheadline.bold())
                 }
             }
-            .frame(maxWidth: vertical ? 100 : .infinity, minHeight: wide ? 56 : 68)
+            .frame(maxWidth: .infinity, minHeight: primary ? 64 : 48)
             .foregroundStyle(action == .select ? Color.black : .white)
-            .background(action == .select ? Color.mint : .white.opacity(0.13),
-                        in: RoundedRectangle(cornerRadius: 24))
+            .background(action == .select ? Color.mint : .white.opacity(primary ? 0.17 : 0.085),
+                        in: RoundedRectangle(cornerRadius: 18))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!tv.canSend(action))
+        .opacity(tv.canSend(action) ? 1 : 0.6)
         .accessibilityLabel(action.label)
         .accessibilityIdentifier("remote.\(action.rawValue)")
         .accessibilityHint(action == .select ? "テレビで選択先を確認してから実行してください" : "")
@@ -626,7 +659,7 @@ private struct RemotePanel: View {
     } else if connected {
         tv.current = "example.launcher"
         tv.focus = "ホーム（モック）"
-        tv.message = "前面アプリを更新しました"
+        tv.message = "接続しました"
     } else if busy {
         tv.fingerprint = Array(repeating: "AB", count: 16).joined(separator: ":")
         tv.message = "テレビで一時的に接続を許可してください"
