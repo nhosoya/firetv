@@ -357,7 +357,8 @@ struct TVCandidate: Hashable {
         }
     }
     private var paused = false
-    private var active = false
+    @Published private var lastPhase: ScenePhase?
+    private var active: Bool { lastPhase == .active }
     #if os(iOS)
     private var search: FireTVSearch?
     #endif
@@ -423,16 +424,40 @@ struct TVCandidate: Hashable {
     }
 
     func sceneChanged(_ phase: ScenePhase) {
+        // Ignore transient inactive phases such as Control Center.
+        guard phase != .inactive, phase != lastPhase else { return }
+        lastPhase = phase
         if phase == .background {
-            active = false
             stopSearch()
             candidates = []
             if pendingKey != nil || failed { paused = true }
-            disconnect()
+            if busy {
+                // Cancel outstanding work and discard queued taps before suspension.
+                disconnect()
+            } else {
+                // Invalidate a pending resume check without closing the idle socket.
+                generation += 1
+            }
             return
         }
-        guard phase == .active, !active else { return }
-        active = true
+        guard active else { return }
+        if connected, let client = link {
+            let ticket = generation
+            Task {
+                // Inspect SwiftADB and Network.framework locally. No TV command or
+                // extra round trip on a normal app switch.
+                let ready = await client.isConnected()
+                let established = await client.isConnectionEstablished()
+                guard ticket == generation, active, !busy, !ready || !established else { return }
+                disconnect()
+                startAutomaticConnection()
+            }
+            return
+        }
+        startAutomaticConnection()
+    }
+
+    private func startAutomaticConnection() {
         let environment = ProcessInfo.processInfo.environment
         if environment["FIRETV_TEST"] != nil {
             if environment["FIRETV_HOST"] != nil { Task { await startIfRequested() } }
@@ -653,7 +678,7 @@ struct TVCandidate: Hashable {
     }
 
     func canSend(_ action: RemoteAction) -> Bool {
-        guard connected == (action != .connect) else { return false }
+        guard lastPhase != .background, connected == (action != .connect) else { return false }
         return !busy || (sendingDirections && action.isDirection && directions.count < 4)
     }
 
