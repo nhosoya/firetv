@@ -156,8 +156,30 @@ enum RemoteAction: String {
 @MainActor final class Television: ObservableObject {
     @Published var host: String
 
-    init(host: String = ProcessInfo.processInfo.environment["FIRETV_HOST"] ?? "") {
-        self.host = host
+    @Published private(set) var history: [String]
+    private let defaults: UserDefaults?
+    private static let historyKey = "verifiedTVAddresses"
+
+    init(host: String? = nil, defaults: UserDefaults? = nil) {
+        // Explicit hosts (including previews and tests) never touch real preferences.
+        let store = defaults ?? (host == nil ? UserDefaults.standard : nil)
+        let saved = store?.stringArray(forKey: Self.historyKey) ?? []
+        self.defaults = store
+        self.history = saved
+        self.host = host ?? ProcessInfo.processInfo.environment["FIRETV_HOST"] ?? saved.first ?? ""
+    }
+
+    func clearHistory() {
+        guard !busy, !connected else { return }
+        history = []
+        host = ""
+        defaults?.removeObject(forKey: Self.historyKey)
+    }
+
+    private func rememberHost() {
+        guard let defaults else { return }
+        history = [host] + history.filter { $0 != host }.prefix(4)
+        defaults.set(history, forKey: Self.historyKey)
     }
 
     @Published var message = "同じWi-Fiのテレビに接続してください"
@@ -370,6 +392,7 @@ enum RemoteAction: String {
                 guard try await client.connect(timeout:160),ticket == generation else {throw LinkError.connection}
                 let data = try await read(client,"getprop ro.product.model")
                 guard ticket == generation, String(decoding:data,as:UTF8.self).trimmingCharacters(in:.whitespacesAndNewlines) == "AFTTOR001" else {throw LinkError.model}
+                rememberHost()
                 connected = true
                 fingerprint = ""
                 report("機種を確認しました")
@@ -524,10 +547,22 @@ private struct RemotePanel: View {
                 #if os(iOS)
                 .keyboardType(.numbersAndPunctuation)
                 #endif
+            if !tv.busy && !tv.history.isEmpty {
+                Menu {
+                    ForEach(tv.history, id: \.self) { address in
+                        Button(address) { tv.host = address }
+                    }
+                    Divider()
+                    Button("履歴をすべて削除", role: .destructive) { tv.clearHistory() }
+                } label: {
+                    Label("接続履歴", systemImage: "clock.arrow.circlepath")
+                        .frame(minHeight: 44)
+                }
+            }
             if !tv.fingerprint.isEmpty {
                 Text("接続鍵の指紋").font(.headline)
                 Text(tv.fingerprint).font(.body.monospaced()).textSelection(.enabled)
-                Text("テレビの指紋と一致する場合のみ、今回だけ許可してください。切断すると鍵を破棄します。")
+                Text("テレビの指紋と一致したら「常に許可」は選ばずに許可してください。切断時に鍵を破棄します。")
                     .font(.footnote)
             } else if !tv.busy {
                 Button {
