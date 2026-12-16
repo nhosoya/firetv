@@ -1247,107 +1247,6 @@ private struct VolumePanel: View {
     }
 }
 
-// Only locally defined stations can produce remote commands. XML supplies listings only.
-enum TokyoStation: Int, CaseIterable, Sendable {
-    case nhk = 1, education = 2, ntv = 4, asahi, tbs, tokyo, fuji, mx
-
-    var source: (id: String, name: String) {
-        switch self {
-        case .nhk: ("10758", "NHK東京 総合")
-        case .education: ("10810", "NHK東京 教育")
-        case .ntv: ("10752", "日本テレビ")
-        case .asahi: ("10805", "テレビ朝日")
-        case .tbs: ("10693", "TBS")
-        case .tokyo: ("10736", "テレビ東京")
-        case .fuji: ("10816", "フジテレビ")
-        case .mx: ("10769", "TOKYO MX")
-        }
-    }
-}
-
-struct Listing: Equatable, Sendable {
-    let station: TokyoStation
-    let title: String
-    let start: Date
-    let end: Date
-
-    func live(at date: Date) -> Bool { start <= date && date < end }
-}
-
-private final class GuideXML: NSObject, XMLParserDelegate {
-    private let stations = Dictionary(uniqueKeysWithValues: TokyoStation.allCases.map { ($0.source.id, $0) })
-    private var verified = [String: TokyoStation]()
-    private var channel: String?
-    private var slot: (station: TokyoStation, start: Date, end: Date)?
-    private var text: String?
-    private var listings = [Listing]()
-    private let clock: DateFormatter = {
-        let clock = DateFormatter()
-        clock.locale = Locale(identifier: "en_US_POSIX")
-        clock.dateFormat = "yyyyMMddHHmmss Z"
-        return clock
-    }()
-
-    static func parse(_ data: Data) throws -> [Listing] {
-        guard data.count <= 32_000_000, data.range(of: Data("<!DOCTYPE".utf8)) == nil else {
-            throw URLError(.cannotParseResponse)
-        }
-        let reader = GuideXML()
-        let parser = XMLParser(data: data)
-        parser.shouldResolveExternalEntities = false
-        parser.delegate = reader
-        guard parser.parse(), !reader.listings.isEmpty else { throw URLError(.cannotParseResponse) }
-        return reader.listings.sorted { $0.start < $1.start }
-    }
-
-    func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?,
-                qualifiedName: String?, attributes: [String: String]) {
-        switch name {
-        case "channel":
-            channel = attributes["id"]
-        case "display-name" where channel != nil:
-            text = ""
-        case "programme":
-            slot = nil
-            guard let station = verified[attributes["channel"] ?? ""],
-                  let start = clock.date(from: attributes["start"] ?? ""),
-                  let end = clock.date(from: attributes["stop"] ?? ""), end > start else { return }
-            slot = (station, start, end)
-        case "title" where slot != nil:
-            text = ""
-        default: break
-        }
-    }
-
-    func parser(_ parser: XMLParser, foundCharacters string: String) {
-        if let count = text?.utf8.count, count < 1024 { text?.append(contentsOf: string.prefix(256)) }
-    }
-
-    func parser(_ parser: XMLParser, foundCDATA data: Data) {
-        self.parser(parser, foundCharacters: String(decoding: data, as: UTF8.self))
-    }
-
-    func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
-        switch name {
-        case "display-name":
-            let normalized = text?.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            if let channel, let station = stations[channel], station.source.name == normalized {
-                verified[channel] = station
-            }
-            text = nil
-        case "channel": channel = nil
-        case "title":
-            if let slot, let title = text?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
-                listings.append(Listing(station: slot.station, title: title, start: slot.start, end: slot.end))
-                self.slot = nil
-            }
-            text = nil
-        case "programme": slot = nil
-        default: break
-        }
-    }
-}
-
 private final class GuideSource: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
@@ -1366,7 +1265,7 @@ private final class GuideSource: NSObject, URLSessionTaskDelegate {
               let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
               size <= 32_000_000 else { throw URLError(.badServerResponse) }
         try Task.checkCancellation()
-        return try GuideXML.parse(Data(contentsOf: file, options: .mappedIfSafe))
+        return try GuideXML.parseEPGPW(Data(contentsOf: file, options: .mappedIfSafe))
     }
 }
 
@@ -1388,11 +1287,17 @@ private final class GuideSource: NSObject, URLSessionTaskDelegate {
             let result = try await GuideSource.fetch()
             try Task.checkCancellation()
             guard result.contains(where: { $0.live(at: .now) }) else {
+                listings = []
+                updated = nil
                 error = "現在の番組情報がありません。時間をおいて更新してください。"
                 return
             }
             listings = result
             updated = .now
+        } catch GuideError.inconsistentClock {
+            listings = []
+            updated = nil
+            error = "配信元の放送時刻を確認できないため、番組表を表示できません。"
         } catch {
             if !Task.isCancelled { self.error = "番組表を取得できません。通信状況を確認してください。" }
         }
@@ -1410,7 +1315,7 @@ private struct GuidePanel: View {
             HStack {
                 VStack(alignment: .leading) {
                     Text("いま放送中").font(.title.bold())
-                    Text("東京の地デジ  ·  EPG.pw").font(.caption).foregroundStyle(.secondary)
+                    Text("東京の地デジ  ·  日本時間  ·  EPG.pw").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button { Task { await guide.refresh(force: true) } } label: {
@@ -1428,7 +1333,7 @@ private struct GuidePanel: View {
                     if !guide.listings.isEmpty {
                         Text(tv.connected ? "放送中の番組をタップして選局" : "テレビに接続すると選局できます")
                             .font(.subheadline)
-                        TimelineView(.periodic(from: .now, by: 30)) { context in
+                        TimelineView(.everyMinute) { context in
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 12)], spacing: 12) {
                                 ForEach(TokyoStation.allCases, id: \.self) { station in
                                     row(station, at: context.date)
@@ -1437,7 +1342,7 @@ private struct GuidePanel: View {
                         }
                     }
                     if let updated = guide.updated {
-                        Text("取得 \(updated.formatted(date: .abbreviated, time: .shortened))")
+                        Text("取得 \(GuideTime.display(updated))")
                     }
                     Text("番組は変更になる場合があります。東京の標準リモコン番号で選局します。")
                     Link("番組情報の提供元  EPG.pw", destination: URL(string: "https://www.epg.pw/xmltv.html")!)
@@ -1475,13 +1380,17 @@ private struct GuidePanel: View {
                         Text("残り \(Int(ceil(live.end.timeIntervalSince(now) / 60)))分").foregroundStyle(.mint)
                     }
                 }
+                if let live {
+                    Text("\(GuideTime.display(live.start)) – \(GuideTime.display(live.end))")
+                        .monospacedDigit().foregroundStyle(.secondary)
+                }
                 Text(live?.title ?? "現在の番組情報なし").font(.headline)
                     .lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
                 if let live {
                     ProgressView(value: now.timeIntervalSince(live.start) / live.end.timeIntervalSince(live.start))
                 }
                 if let next {
-                    Text("次  \(next.start.formatted(date: .omitted, time: .shortened))  \(next.title)")
+                    Text("次  \(GuideTime.display(next.start))  \(next.title)")
                         .lineLimit(1).foregroundStyle(.secondary)
                 }
             }

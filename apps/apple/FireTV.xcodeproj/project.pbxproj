@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		000000000000000000000D01 /* App/FireTV.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000B01 /* App/FireTV.swift */; };
+		000000000000000000000D05 /* App/ProgramGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000B06 /* App/ProgramGuide.swift */; };
 		000000000000000000000D02 /* App/Probe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000B02 /* App/Probe.swift */; };
 		000000000000000000000D03 /* Frameworks/FireTVCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000B03 /* Frameworks/FireTVCore.xcframework */; };
 		000000000000000000000D04 /* SwiftADB in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000E02 /* SwiftADB */; };
@@ -15,6 +16,7 @@
 
 /* Begin PBXFileReference section */
 		000000000000000000000B01 /* App/FireTV.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/FireTV.swift; sourceTree = "<group>"; };
+		000000000000000000000B06 /* App/ProgramGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/ProgramGuide.swift; sourceTree = "<group>"; };
 		000000000000000000000B02 /* App/Probe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/Probe.swift; sourceTree = "<group>"; };
 		000000000000000000000B03 /* Frameworks/FireTVCore.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = Frameworks/FireTVCore.xcframework; sourceTree = "<group>"; };
 		000000000000000000000B04 /* FireTV.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = FireTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -38,6 +40,7 @@
 			isa = PBXGroup;
 			children = (
 				000000000000000000000B01 /* App/FireTV.swift */,
+				000000000000000000000B06 /* App/ProgramGuide.swift */,
 				000000000000000000000B02 /* App/Probe.swift */,
 				000000000000000000000B03 /* Frameworks/FireTVCore.xcframework */,
 				000000000000000000000B05 /* FireTV.xcconfig */,
@@ -122,6 +125,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				000000000000000000000D01 /* App/FireTV.swift in Sources */,
+				000000000000000000000D05 /* App/ProgramGuide.swift in Sources */,
 				000000000000000000000D02 /* App/Probe.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
