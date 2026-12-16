@@ -86,9 +86,10 @@ struct Dashboard: View {
 }
 
 enum LinkError: LocalizedError {
-    case address, model, command, timeout, connection, observation, rejected, volume
+    case address, model, command, timeout, connection, observation, rejected, volume, expired
     var errorDescription: String? {
         switch self {
+        case .expired: "番組が終了したため、選局を中止しました"
         case .volume: "音量を取得できません。テレビの音量表示を確認してください"
         case .rejected: "テレビがキー操作を拒否しました。再送せず切断しました"
         case .observation: "キーは送信済みです。画面の変化を確認できず切断しました"
@@ -125,6 +126,7 @@ enum RemoteAction: Equatable {
     case terrestrial, bs, cs, info, captions, audio
 
     case volume(Int?)
+    case tune(Listing)
 
     var isDirection: Bool {
         switch self {
@@ -153,7 +155,7 @@ enum RemoteAction: Equatable {
         case .rewind: ("早戻し", 89, "rewind")
         case .fastForward: ("早送り", 90, "fast_forward")
         case .menu: ("メニュー", 82, "menu")
-        case .guide: ("番組表", 172, "guide")
+        case .guide: ("テレビの番組表", 172, "guide")
         case .tv: ("テレビ放送", 170, "tv")
         case .channelUp: ("チャンネル＋", 166, "channel_up")
         case .channelDown: ("チャンネル−", 167, "channel_down")
@@ -163,6 +165,8 @@ enum RemoteAction: Equatable {
         case .info: ("番組情報", 165, "info")
         case .captions: ("字幕", 175, "captions")
         case .audio: ("音声切替", 222, "audio_track")
+        case .tune(let show):
+            (show.station.source.name, show.station.rawValue + 7, "channel:\(show.station.rawValue)")
         case .volume(let value):
             if let value { ("音量 \(value)", nil, "volume:\(value)") }
             else { ("音量を確認", nil, "volume") }
@@ -347,6 +351,7 @@ enum RemoteAction: Equatable {
                 guard pendingKey == nil, let command = step.keyCommand, args == ["shell", command] else {
                     throw LinkError.command
                 }
+                if case .tune(let show) = step, !show.live(at: .now) { throw LinkError.expired }
                 pendingKey = step
                 answer = try await read(client, command)
             }
@@ -373,6 +378,10 @@ enum RemoteAction: Equatable {
     // Reserve the first tap synchronously so rapid taps cannot race to start two jobs.
     func submit(_ action: RemoteAction) {
         guard canSend(action) else { return }
+        if case .tune(let show) = action, !show.live(at: .now) {
+            message = LinkError.expired.localizedDescription
+            return
+        }
         if busy {
             directions.append((action, .now + .milliseconds(800)))
             return
@@ -442,7 +451,29 @@ enum RemoteAction: Equatable {
                 report("機種を確認しました")
             }
             guard let client = link, connected else {throw LinkError.connection}
+            if case .tune(let show) = key {
+                guard show.live(at: .now) else { throw LinkError.expired }
+                message = "地デジに切り替え中…"
+                current = ""
+                focus = ""
+                watchdog(seconds: 8)
+                _ = try await perform(.terrestrial, client, ticket)
+                guard generation == ticket else { return }
+                // Never send a number into a different foreground app.
+                try await Task.sleep(for: .milliseconds(700))
+                let result = try await perform(.app, client, ticket)
+                guard generation == ticket else { return }
+                guard result.steps?.first?.package == "com.panasonic.dtv.livetv" else {
+                    message = "放送アプリを確認できず、チャンネル番号の送信を中止しました"
+                    return
+                }
+                guard show.live(at: .now) else { throw LinkError.expired }
+            }
             if case .volume(let target) = key {
+                if let target, !(0...Int(Int32.max)).contains(target) {
+                    message = "音量の指定を確認してください"
+                    return
+                }
                 watchdog(seconds: 8)
                 volume = nil
                 message = "音量を確認中…"
@@ -494,6 +525,10 @@ enum RemoteAction: Equatable {
             }
         } catch {
             guard ticket == generation else {return}
+            if case LinkError.expired = error {
+                message = LinkError.expired.localizedDescription
+                return
+            }
             if case LinkError.volume = error, pendingKey == nil {
                 message = LinkError.volume.localizedDescription
                 return
@@ -522,6 +557,8 @@ private struct RemotePanel: View {
     @ObservedObject var tv: Television
     let send: (RemoteAction) -> Void
     @State private var broadcast = false
+    @StateObject private var guide = GuideStore()
+    @State private var showGuide = false
     @State private var showVolume = false
     @AppStorage("volumeShortcut") private var shortcut = -1
     @FocusState private var editing: Bool
@@ -570,6 +607,9 @@ private struct RemotePanel: View {
         }
         .background(Color(red: 0.045, green: 0.08, blue: 0.13).ignoresSafeArea())
         .tint(.mint)
+        .sheet(isPresented: $showGuide) {
+            GuidePanel(guide: guide, tv: tv, send: send)
+        }
         .sheet(isPresented: $showVolume) {
             VolumePanel(tv: tv, shortcut: $shortcut, send: send)
                 .presentationDetents([.medium, .large])
@@ -577,6 +617,7 @@ private struct RemotePanel: View {
         .onChange(of: tv.connected) { _, _ in
             broadcast = false
             showVolume = false
+            showGuide = false
         }
         .onChange(of: tv.message) { _, message in
             if !tv.busy || !tv.fingerprint.isEmpty {
@@ -596,6 +637,17 @@ private struct RemotePanel: View {
                 .foregroundStyle(tv.connected ? Color.mint : .secondary)
             }
             Spacer()
+            Button {
+                if ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1" {
+                    guide.isPreview = true
+                }
+                showGuide = true
+            } label: {
+                Label("放送中", systemImage: "list.bullet.rectangle")
+                    .font(.subheadline.bold()).frame(minHeight: 44)
+            }
+            .disabled(tv.busy)
+            .accessibilityHint("EPG.pwから東京の番組表を取得します")
             if tv.connected {
                 Button { send(.app) } label: {
                     Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
@@ -651,6 +703,7 @@ private struct RemotePanel: View {
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(.borderedProminent)
+                .foregroundStyle(.black)
                 .disabled(tv.host.isEmpty)
             }
         }
@@ -835,6 +888,7 @@ private struct VolumePanel: View {
                         Text("音量を \(value) にする").bold().frame(maxWidth: .infinity, minHeight: 40)
                     }
                     .buttonStyle(.borderedProminent)
+                    .foregroundStyle(.black)
                     Button(shortcut == value ? "ショートカットを削除" : "★ \(value) をリモコンに保存") {
                         shortcut = shortcut == value ? -1 : value
                         dismiss()
@@ -852,8 +906,285 @@ private struct VolumePanel: View {
             .padding(22)
         }
         .tint(.mint)
+        .background(Color(red: 0.045, green: 0.08, blue: 0.13))
         #if os(macOS)
         .frame(width: 400, height: 440)
         #endif
     }
 }
+
+// Only locally defined stations can produce remote commands. XML supplies listings only.
+enum TokyoStation: Int, CaseIterable, Sendable {
+    case nhk = 1, education = 2, ntv = 4, asahi, tbs, tokyo, fuji, mx
+
+    var source: (id: String, name: String) {
+        switch self {
+        case .nhk: ("10758", "NHK東京 総合")
+        case .education: ("10810", "NHK東京 教育")
+        case .ntv: ("10752", "日本テレビ")
+        case .asahi: ("10805", "テレビ朝日")
+        case .tbs: ("10693", "TBS")
+        case .tokyo: ("10736", "テレビ東京")
+        case .fuji: ("10816", "フジテレビ")
+        case .mx: ("10769", "TOKYO MX")
+        }
+    }
+}
+
+struct Listing: Equatable, Sendable {
+    let station: TokyoStation
+    let title: String
+    let start: Date
+    let end: Date
+
+    func live(at date: Date) -> Bool { start <= date && date < end }
+}
+
+private final class GuideXML: NSObject, XMLParserDelegate {
+    private let stations = Dictionary(uniqueKeysWithValues: TokyoStation.allCases.map { ($0.source.id, $0) })
+    private var verified = [String: TokyoStation]()
+    private var channel: String?
+    private var slot: (station: TokyoStation, start: Date, end: Date)?
+    private var text: String?
+    private var listings = [Listing]()
+    private let clock: DateFormatter = {
+        let clock = DateFormatter()
+        clock.locale = Locale(identifier: "en_US_POSIX")
+        clock.dateFormat = "yyyyMMddHHmmss Z"
+        return clock
+    }()
+
+    static func parse(_ data: Data) throws -> [Listing] {
+        guard data.count <= 32_000_000, data.range(of: Data("<!DOCTYPE".utf8)) == nil else {
+            throw URLError(.cannotParseResponse)
+        }
+        let reader = GuideXML()
+        let parser = XMLParser(data: data)
+        parser.shouldResolveExternalEntities = false
+        parser.delegate = reader
+        guard parser.parse(), !reader.listings.isEmpty else { throw URLError(.cannotParseResponse) }
+        return reader.listings.sorted { $0.start < $1.start }
+    }
+
+    func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?,
+                qualifiedName: String?, attributes: [String: String]) {
+        switch name {
+        case "channel":
+            channel = attributes["id"]
+        case "display-name" where channel != nil:
+            text = ""
+        case "programme":
+            slot = nil
+            guard let station = verified[attributes["channel"] ?? ""],
+                  let start = clock.date(from: attributes["start"] ?? ""),
+                  let end = clock.date(from: attributes["stop"] ?? ""), end > start else { return }
+            slot = (station, start, end)
+        case "title" where slot != nil:
+            text = ""
+        default: break
+        }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        if let count = text?.utf8.count, count < 1024 { text?.append(contentsOf: string.prefix(256)) }
+    }
+
+    func parser(_ parser: XMLParser, foundCDATA data: Data) {
+        self.parser(parser, foundCharacters: String(decoding: data, as: UTF8.self))
+    }
+
+    func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
+        switch name {
+        case "display-name":
+            let normalized = text?.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            if let channel, let station = stations[channel], station.source.name == normalized {
+                verified[channel] = station
+            }
+            text = nil
+        case "channel": channel = nil
+        case "title":
+            if let slot, let title = text?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+                listings.append(Listing(station: slot.station, title: title, start: slot.start, end: slot.end))
+                self.slot = nil
+            }
+            text = nil
+        case "programme": slot = nil
+        default: break
+        }
+    }
+}
+
+private final class GuideSource: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+
+    static func fetch() async throws -> [Listing] {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForResource = 45
+        let session = URLSession(configuration: configuration, delegate: GuideSource(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let url = URL(string: "https://epg.pw/xmltv/epg_JP.xml")!
+        let (file, response) = try await session.download(from: url)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              size <= 32_000_000 else { throw URLError(.badServerResponse) }
+        try Task.checkCancellation()
+        return try GuideXML.parse(Data(contentsOf: file, options: .mappedIfSafe))
+    }
+}
+
+@MainActor private final class GuideStore: ObservableObject {
+    var isPreview = false
+    @Published var listings = [Listing]()
+    @Published var updated: Date?
+    @Published var loading = false
+    @Published var error: String?
+
+    func refresh(force: Bool = false) async {
+        guard !loading, !isPreview else { return }
+        if !force, let updated, Date.now.timeIntervalSince(updated) < 3 * 3600,
+           listings.contains(where: { $0.live(at: .now) }) { return }
+        loading = true
+        error = nil
+        defer { loading = false }
+        do {
+            let result = try await GuideSource.fetch()
+            try Task.checkCancellation()
+            guard result.contains(where: { $0.live(at: .now) }) else {
+                error = "現在の番組情報がありません。時間をおいて更新してください。"
+                return
+            }
+            listings = result
+            updated = .now
+        } catch {
+            if !Task.isCancelled { self.error = "番組表を取得できません。通信状況を確認してください。" }
+        }
+    }
+}
+
+private struct GuidePanel: View {
+    @ObservedObject var guide: GuideStore
+    @ObservedObject var tv: Television
+    let send: (RemoteAction) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                VStack(alignment: .leading) {
+                    Text("いま放送中").font(.title.bold())
+                    Text("東京の地デジ  ·  EPG.pw").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button { Task { await guide.refresh(force: true) } } label: {
+                    Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
+                }
+                .disabled(guide.loading)
+                .accessibilityLabel("番組表を更新")
+                Button("閉じる") { dismiss() }.frame(minHeight: 44)
+            }
+            .padding()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if guide.loading { ProgressView("番組表を取得中…") }
+                    if let error = guide.error { Text(error).foregroundStyle(.orange) }
+                    if !guide.listings.isEmpty {
+                        Text(tv.connected ? "放送中の番組をタップして選局" : "テレビに接続すると選局できます")
+                            .font(.subheadline)
+                        TimelineView(.periodic(from: .now, by: 30)) { context in
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 12)], spacing: 12) {
+                                ForEach(TokyoStation.allCases, id: \.self) { station in
+                                    row(station, at: context.date)
+                                }
+                            }
+                        }
+                    }
+                    if let updated = guide.updated {
+                        Text("取得 \(updated.formatted(date: .abbreviated, time: .shortened))")
+                    }
+                    Text("番組は変更になる場合があります。東京の標準リモコン番号で選局します。")
+                    Link("番組情報の提供元  EPG.pw", destination: URL(string: "https://www.epg.pw/xmltv.html")!)
+                }
+                .font(.footnote)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal)
+                .padding(.bottom)
+            }
+        }
+        .tint(.mint)
+        .background(Color(red: 0.045, green: 0.08, blue: 0.13))
+        .task { await guide.refresh() }
+        #if os(macOS)
+        .frame(width: 460, height: 690)
+        #endif
+    }
+
+    private func row(_ station: TokyoStation, at now: Date) -> some View {
+        let shows = guide.listings.filter { $0.station == station }
+        let live = shows.first { $0.live(at: now) }
+        let next = shows.first { $0.start >= (live?.end ?? now) }
+        return Button {
+            guard let live, live.live(at: .now), tv.canSend(.tune(live)) else { return }
+            send(.tune(live))
+            dismiss()
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("\(station.rawValue)").font(.headline)
+                        .frame(width: 30, height: 30).background(.mint, in: Circle()).foregroundStyle(.black)
+                    Text(station.source.name).font(.subheadline.bold())
+                    Spacer()
+                    if let live {
+                        Text("残り \(Int(ceil(live.end.timeIntervalSince(now) / 60)))分").foregroundStyle(.mint)
+                    }
+                }
+                Text(live?.title ?? "現在の番組情報なし").font(.headline)
+                    .lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
+                if let live {
+                    ProgressView(value: now.timeIntervalSince(live.start) / live.end.timeIntervalSince(live.start))
+                }
+                if let next {
+                    Text("次  \(next.start.formatted(date: .omitted, time: .shortened))  \(next.title)")
+                        .lineLimit(1).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
+        }
+        .buttonStyle(.plain)
+        .disabled(live == nil || !tv.connected || tv.busy)
+        .accessibilityHint("現在放送中のチャンネルに切り替えます")
+    }
+}
+
+@MainActor private func guidePreview() -> some View {
+    let tv = Television(host: "")
+    tv.connected = true
+    let guide = GuideStore()
+    guide.isPreview = true
+    let now = Date.now
+    let titles = ["世界の街を歩く", "きょうのキッチン", "街角ニュース", "夜の音楽室",
+                  "ぶらり鉄道旅", "水辺の生きもの", "週末スポーツ", "星空散歩"]
+    for (index, station) in TokyoStation.allCases.enumerated() {
+        let end = now.addingTimeInterval(Double(8 + index * 5) * 60)
+        guide.listings.append(Listing(station: station, title: titles[index], start: end - 3600, end: end))
+        guide.listings.append(Listing(station: station, title: titles[(index + 3) % titles.count],
+                                      start: end, end: end + 1800))
+    }
+    guide.updated = now
+    return GuidePanel(guide: guide, tv: tv, send: { _ in }).preferredColorScheme(.dark)
+}
+
+@MainActor private func volumePreview() -> some View {
+    let tv = Television(host: "")
+    tv.connected = true
+    tv.volume = StreamVolume(current: 4, min: 0, max: 15, muted: false)
+    return VolumePanel(tv: tv, shortcut: .constant(-1), send: { _ in }).preferredColorScheme(.dark)
+}
+
+#Preview("番組から選局") { guidePreview() }
+#Preview("音量指定") { volumePreview() }
