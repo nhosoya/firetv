@@ -19,5 +19,6 @@ MARKETING_VERSION = 1.0
 INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
 
 CODE_SIGN_STYLE = Automatic
-INFOPLIST_KEY_NSLocalNetworkUsageDescription = 指定したテレビに接続して画面の状態を確認します。
+INFOPLIST_FILE[sdk=iphone*] = App/Bonjour.plist
+INFOPLIST_KEY_NSLocalNetworkUsageDescription = 同じネットワーク上のFire TVを検索し、リモコン操作のために接続します。
 #include? "Local.xcconfig"

@@ -190,11 +190,12 @@ enum RemoteAction: Equatable {
 #if os(iOS)
 // Store the private SecKey itself. No export to UserDefaults, files, or iCloud.
 private enum RemoteIdentity {
+    private static let tag = Data("FireTV.adb.identity.v1".utf8)
     private static var query: [String: Any] {
         [kSecClass as String: kSecClassKey,
          kSecAttrKeyClass as String: kSecAttrKeyClassPrivate,
          kSecAttrKeyType as String: kSecAttrKeyTypeRSA,
-         kSecAttrApplicationTag as String: Data("FireTV.adb.identity.v1".utf8)]
+         kSecAttrApplicationTag as String: tag]
     }
 
     static func loadOrCreate() throws -> KeyPair {
@@ -210,7 +211,7 @@ private enum RemoteIdentity {
                 kSecAttrKeyType as String: kSecAttrKeyTypeRSA,
                 kSecAttrKeySizeInBits as String: 2048,
                 kSecPrivateKeyAttrs as String: [
-                    kSecAttrApplicationTag as String: Data("FireTV.adb.identity.v1".utf8),
+                    kSecAttrApplicationTag as String: tag,
                     kSecAttrIsPermanent as String: true,
                     kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
                 ] as [String: Any]
@@ -234,6 +235,98 @@ private enum RemoteIdentity {
 }
 #endif
 
+private func privateIPv4(_ host: String) -> Bool {
+    guard let address = IPv4Address(host) else { return false }
+    let octets = Array(address.rawValue)
+    return octets[0] == 10 || (octets[0] == 172 && (16...31).contains(octets[1])) ||
+        (octets[0] == 192 && octets[1] == 168)
+}
+
+struct TVCandidate: Hashable {
+    let name: String
+    let host: String
+    var serviceID: Data { Data(SHA256.hash(data: Data(name.utf8))) }
+
+    // A changed address is acceptable only for the service previously selected.
+    static func automatic(_ candidates: [Self], savedID: Data?, previous: String?) -> Self? {
+        let matches = candidates.filter {
+            guard privateIPv4($0.host) else { return false }
+            if let savedID { return $0.serviceID == savedID }
+            if let previous { return $0.host == previous }
+            return true
+        }
+        return matches.count == 1 ? matches.first : nil
+    }
+}
+
+#if os(iOS)
+@MainActor private final class FireTVSearch: NSObject, @preconcurrency NetServiceBrowserDelegate,
+                                          NetServiceDelegate {
+    private let browser = NetServiceBrowser()
+    private var services: [NetService] = []
+    private var timeout: Task<Void, Never>?
+    private var completion: (([TVCandidate], Bool) -> Void)?
+
+    func start(_ finish: @escaping ([TVCandidate], Bool) -> Void) {
+        completion = finish
+        browser.delegate = self
+        timeout = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            self?.complete()
+        }
+        browser.searchForServices(ofType: "_amzn-wplay._tcp.", inDomain: "local.")
+    }
+
+    func cancel() {
+        completion = nil
+        timeout?.cancel()
+        browser.delegate = nil
+        browser.stop()
+        for service in services {
+            service.delegate = nil
+            service.stop()
+        }
+        services.removeAll()
+    }
+
+    func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
+        guard completion != nil, !services.contains(service) else { return }
+        services.append(service)
+        service.delegate = self
+        service.resolve(withTimeout: 2)
+    }
+
+    func netServiceBrowser(_ browser: NetServiceBrowser, didRemove service: NetService, moreComing: Bool) {
+        services.removeAll { $0 == service }
+        service.stop()
+    }
+
+    func netServiceBrowser(_ browser: NetServiceBrowser, didNotSearch errorDict: [String: NSNumber]) {
+        complete(failed: true)
+    }
+
+    private func complete(failed: Bool = false) {
+        guard let finish = completion else { return }
+        var found = Set<TVCandidate>()
+        var unresolved = failed
+        for service in services {
+            let hosts = (service.addresses ?? []).compactMap { data -> String? in
+                guard data.count >= MemoryLayout<sockaddr_in>.size else { return nil }
+                var socket = data.withUnsafeBytes { $0.loadUnaligned(as: sockaddr_in.self) }
+                guard socket.sin_family == AF_INET else { return nil }
+                let host = withUnsafeBytes(of: &socket.sin_addr) { $0.map(String.init).joined(separator: ".") }
+                guard privateIPv4(host) else { return nil }
+                return host
+            }
+            if hosts.isEmpty { unresolved = true }
+            for host in hosts { found.insert(TVCandidate(name: service.name, host: host)) }
+        }
+        cancel()
+        finish(found.sorted { $0.host < $1.host }, unresolved)
+    }
+}
+#endif
+
 @MainActor final class Television: ObservableObject {
     @Published var host: String
 
@@ -247,27 +340,152 @@ private enum RemoteIdentity {
         let saved = store?.stringArray(forKey: Self.historyKey) ?? []
         self.defaults = store
         self.history = saved
+        self.automatic = store?.object(forKey: "autoConnect") as? Bool ?? true
         self.host = host ?? ProcessInfo.processInfo.environment["FIRETV_HOST"] ?? saved.first ?? ""
+    }
+
+    @Published private(set) var searching = false
+    @Published private(set) var candidates = [TVCandidate]()
+    @Published var automatic = true {
+        didSet {
+            defaults?.set(automatic, forKey: "autoConnect")
+            if !automatic {
+                stopSearch()
+            } else {
+                paused = false
+            }
+        }
+    }
+    private var paused = false
+    private var active = false
+    #if os(iOS)
+    private var search: FireTVSearch?
+    #endif
+
+    func stopSearch() {
+        #if os(iOS)
+        search?.cancel()
+        search = nil
+        #endif
+        if searching { message = "検索を中止しました" }
+        searching = false
+    }
+
+    func discover(auto: Bool) {
+        #if os(iOS)
+        guard !searching, !busy, !connected, active, defaults != nil else { return }
+        let finder = FireTVSearch()
+        search = finder
+        candidates = []
+        searching = true
+        failed = false
+        message = "同じネットワークのFire TVを検索中…"
+        finder.start { [weak self] results, incomplete in
+            self?.finishSearch(results, incomplete: incomplete, auto: auto)
+        }
+        #endif
+    }
+
+    private func finishSearch(_ results: [TVCandidate], incomplete: Bool, auto: Bool) {
+        guard searching, active, !busy, !connected else { return }
+        searching = false
+        #if os(iOS)
+        search = nil
+        #endif
+        candidates = results
+        let savedID = defaults?.data(forKey: "verifiedBonjourID")
+        if auto, automatic, !paused, !incomplete {
+            if let match = TVCandidate.automatic(results, savedID: savedID, previous: history.first) {
+                choose(match)
+                return
+            }
+            // Some TVs never advertise WhisperPlay. Use only the last verified
+            // manual address, never walk the history or try other LAN hosts.
+            if results.isEmpty, savedID == nil, let last = history.first, privateIPv4(last) {
+                host = last
+                submit(.connect)
+                return
+            }
+        }
+        if !results.isEmpty {
+            message = "接続するテレビを選んでください"
+        } else if incomplete {
+            message = "検索できません。ローカルネットワークの許可を確認してください"
+        } else {
+            message = "見つかりませんでした。履歴またはIPアドレスで接続できます"
+        }
+    }
+
+    func choose(_ candidate: TVCandidate) {
+        guard !busy, !connected, candidates.contains(candidate) else { return }
+        host = candidate.host
+        submit(.connect)
+    }
+
+    func sceneChanged(_ phase: ScenePhase) {
+        if phase == .background {
+            active = false
+            stopSearch()
+            candidates = []
+            if pendingKey != nil || failed { paused = true }
+            disconnect()
+            return
+        }
+        guard phase == .active, !active else { return }
+        active = true
+        let environment = ProcessInfo.processInfo.environment
+        if environment["FIRETV_TEST"] != nil {
+            if environment["FIRETV_HOST"] != nil { Task { await startIfRequested() } }
+            return
+        }
+        #if os(iOS) && !targetEnvironment(simulator)
+        guard automatic, !paused, !failed, environment["XCODE_RUNNING_FOR_PREVIEWS"] != "1",
+              environment["XCTestConfigurationFilePath"] == nil else { return }
+        if let configured = environment["FIRETV_HOST"] {
+            host = configured
+            submit(.connect)
+        } else {
+            discover(auto: true)
+        }
+        #endif
+    }
+
+    func stopManually() {
+        paused = true
+        stopSearch()
+        disconnect()
     }
 
     func clearHistory() {
         guard !busy, !connected else { return }
+        stopSearch()
+        candidates = []
+        paused = true
         history = []
         host = ""
+        defaults?.removeObject(forKey: "verifiedBonjourID")
         defaults?.removeObject(forKey: Self.historyKey)
     }
 
     private func rememberHost() {
         guard let defaults else { return }
+        let matches = candidates.filter { $0.host == host }
+        if matches.count == 1 {
+            defaults.set(matches[0].serviceID, forKey: "verifiedBonjourID")
+        } else if history.first != host {
+            defaults.removeObject(forKey: "verifiedBonjourID")
+        }
+        candidates = []
         history = [host] + history.filter { $0 != host }.prefix(4)
         defaults.set(history, forKey: Self.historyKey)
     }
 
     #if os(iOS)
     func forgetIdentity() {
-        guard !connected, !busy else { return }
+        guard !connected, !busy, defaults != nil else { return }
         do {
             try RemoteIdentity.forget()
+            automatic = false
             clearHistory()
             message = "この端末の接続鍵と履歴を削除しました"
         } catch {
@@ -425,9 +643,11 @@ private enum RemoteIdentity {
     }
 
     func startIfRequested() async {
-        guard !tapped, ProcessInfo.processInfo.environment["FIRETV_TEST"] == "navigation" else {return}
+        guard active, !tapped, ProcessInfo.processInfo.environment["FIRETV_TEST"] == "navigation",
+              let configured = ProcessInfo.processInfo.environment["FIRETV_HOST"] else { return }
         tapped = true
         guard canSend(.connect) else { return }
+        host = configured
         busy = true
         await run(.connect, test: true)
     }
@@ -440,6 +660,10 @@ private enum RemoteIdentity {
     // Reserve the first tap synchronously so rapid taps cannot race to start two jobs.
     func submit(_ action: RemoteAction) {
         guard canSend(action) else { return }
+        if action == .connect {
+            stopSearch()
+            paused = false
+        }
         if case .tune(let show) = action, !show.live(at: .now) {
             message = LinkError.expired.localizedDescription
             return
@@ -493,10 +717,7 @@ private enum RemoteIdentity {
         }
         do {
             if key == .connect {
-                guard let address = IPv4Address(host) else {throw LinkError.address}
-                let octets = Array(address.rawValue)
-                guard octets[0] == 10 || (octets[0] == 172 && (16...31).contains(octets[1])) ||
-                    (octets[0] == 192 && octets[1] == 168) else {throw LinkError.address}
+                guard privateIPv4(host) else { throw LinkError.address }
                 #if os(iOS)
                 let pair = try test ? KeyPair.generate() : RemoteIdentity.loadOrCreate()
                 #else
@@ -511,7 +732,7 @@ private enum RemoteIdentity {
                 guard try await client.connect(timeout:160),ticket == generation else {throw LinkError.connection}
                 let data = try await read(client,"getprop ro.product.model")
                 guard ticket == generation, String(decoding:data,as:UTF8.self).trimmingCharacters(in:.whitespacesAndNewlines) == "AFTTOR001" else {throw LinkError.model}
-                rememberHost()
+                if !test { rememberHost() }
                 connected = true
                 fingerprint = ""
                 report("機種を確認しました")
@@ -612,10 +833,7 @@ struct Control: View {
         RemotePanel(tv: tv) { action in
             tv.submit(action)
         }
-        .task { await tv.startIfRequested() }
-        .onChange(of: phase) { _, state in
-            if state == .background { tv.disconnect() }
-        }
+        .onChange(of: phase, initial: true) { _, state in tv.sceneChanged(state) }
     }
 }
 
@@ -724,7 +942,7 @@ private struct RemotePanel: View {
             }
             if tv.connected || tv.busy {
                 Button(role: .destructive) {
-                    tv.disconnect()
+                    tv.stopManually()
                 } label: {
                     Text(tv.connected ? "切断" : "中止").frame(minWidth: 48, minHeight: 44)
                 }
@@ -736,8 +954,37 @@ private struct RemotePanel: View {
 
     private var connection: some View {
         VStack(alignment: .leading, spacing: 16) {
+            #if os(iOS)
+            if !tv.busy {
+                Toggle("自動接続", isOn: $tv.automatic)
+                Text("起動・復帰時にFire TVを検索します。未検出で、手動接続した履歴がある場合は前回のIPを使います。信頼できるWi-Fiでのみ有効にしてください。")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button {
+                    if tv.searching { tv.stopSearch() } else { tv.discover(auto: false) }
+                } label: {
+                    HStack {
+                        if tv.searching { ProgressView().controlSize(.small) }
+                        Label(tv.searching ? "検索を中止" : "Fire TVを探す", systemImage: "antenna.radiowaves.left.and.right")
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.bordered)
+                ForEach(tv.candidates, id: \.self) { candidate in
+                    Button { tv.choose(candidate) } label: {
+                        HStack {
+                            Image(systemName: "tv")
+                            Text(candidate.name).lineLimit(1)
+                            Spacer()
+                            Text(candidate.host).font(.footnote.monospacedDigit())
+                        }
+                        .frame(minHeight: 44)
+                    }
+                }
+            }
+            #endif
             TextField("テレビのIPv4アドレス", text: $tv.host)
                 .focused($editing)
+                .onChange(of: editing) { _, focused in if focused { tv.stopSearch() } }
                 .textFieldStyle(.roundedBorder)
                 .font(.title3.monospacedDigit())
                 .disabled(tv.busy)
@@ -747,7 +994,7 @@ private struct RemotePanel: View {
             if !tv.busy && !tv.history.isEmpty {
                 Menu {
                     ForEach(tv.history, id: \.self) { address in
-                        Button(address) { tv.host = address }
+                        Button(address) { tv.stopSearch(); tv.host = address }
                     }
                     Divider()
                     Button("履歴をすべて削除", role: .destructive) { tv.clearHistory() }
@@ -760,8 +1007,12 @@ private struct RemotePanel: View {
                 Text("接続鍵の指紋").font(.headline)
                 Text(tv.fingerprint).font(.body.monospaced()).textSelection(.enabled)
                 #if os(iOS)
-                Text("自分のテレビで指紋が一致した場合のみ許可してください。「常に許可」を選ぶと、この端末の鍵で次回からもADB接続できます。")
-                    .font(.footnote)
+                if ProcessInfo.processInfo.environment["FIRETV_TEST"] == "navigation" {
+                    Text("テスト用の一時鍵です。指紋を照合し、今回だけ許可してください。").font(.footnote)
+                } else {
+                    Text("自分のテレビで指紋が一致した場合のみ許可してください。「常に許可」を選ぶと、この端末の鍵で次回からもADB接続できます。")
+                        .font(.footnote)
+                }
                 #else
                 Text("指紋が一致したら今回だけ許可してください。切断時に鍵を破棄します。")
                     .font(.footnote)
