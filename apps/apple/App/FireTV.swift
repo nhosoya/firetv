@@ -765,21 +765,26 @@ struct TVCandidate: Hashable {
             guard let client = link, connected else {throw LinkError.connection}
             if case .tune(let show) = key {
                 guard show.live(at: .now) else { throw LinkError.expired }
-                message = "地デジに切り替え中…"
+                message = "放送種別を確認中…"
                 current = ""
                 focus = ""
                 watchdog(seconds: 8)
-                _ = try await perform(.terrestrial, client, ticket)
+                let tuner = try await read(client, VIERATuner.query)
                 guard generation == ticket else { return }
-                // Never send a number into a different foreground app.
-                try await Task.sleep(for: .milliseconds(700))
-                let result = try await perform(.app, client, ticket)
-                guard generation == ticket else { return }
-                guard result.steps?.first?.package == "com.panasonic.dtv.livetv" else {
-                    message = "放送アプリを確認できず、チャンネル番号の送信を中止しました"
-                    return
-                }
                 guard show.live(at: .now) else { throw LinkError.expired }
+                if !VIERATuner.isWatchingTerrestrial(tuner) {
+                    message = "地デジに切り替え中…"
+                    _ = try await perform(.terrestrial, client, ticket)
+                    guard generation == ticket else { return }
+                    try await Task.sleep(for: .milliseconds(700))
+                    let result = try await perform(.app, client, ticket)
+                    guard generation == ticket else { return }
+                    guard result.steps?.first?.package == "com.panasonic.dtv.livetv" else {
+                        message = "放送アプリを確認できず、チャンネル番号の送信を中止しました"
+                        return
+                    }
+                    guard show.live(at: .now) else { throw LinkError.expired }
+                }
             }
             if case .volume(let target) = key {
                 if let target, !(0...Int(Int32.max)).contains(target) {
