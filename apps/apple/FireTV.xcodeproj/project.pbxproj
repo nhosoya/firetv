@@ -10,6 +10,7 @@
 		000000000000000000000D01 /* App/FireTV.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000B01 /* App/FireTV.swift */; };
 		000000000000000000000D05 /* App/ProgramGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000B06 /* App/ProgramGuide.swift */; };
 		000000000000000000000D06 /* App/VIERATuner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000B07 /* App/VIERATuner.swift */; };
+		000000000000000000000D07 /* App/RemoteAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000B08 /* App/RemoteAction.swift */; };
 		000000000000000000000D02 /* App/Probe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000B02 /* App/Probe.swift */; };
 		000000000000000000000D03 /* Frameworks/FireTVCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000B03 /* Frameworks/FireTVCore.xcframework */; };
 		000000000000000000000D04 /* SwiftADB in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000E02 /* SwiftADB */; };
@@ -19,6 +20,7 @@
 		000000000000000000000B01 /* App/FireTV.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/FireTV.swift; sourceTree = "<group>"; };
 		000000000000000000000B06 /* App/ProgramGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/ProgramGuide.swift; sourceTree = "<group>"; };
 		000000000000000000000B07 /* App/VIERATuner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/VIERATuner.swift; sourceTree = "<group>"; };
+		000000000000000000000B08 /* App/RemoteAction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/RemoteAction.swift; sourceTree = "<group>"; };
 		000000000000000000000B02 /* App/Probe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/Probe.swift; sourceTree = "<group>"; };
 		000000000000000000000B03 /* Frameworks/FireTVCore.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = Frameworks/FireTVCore.xcframework; sourceTree = "<group>"; };
 		000000000000000000000B04 /* FireTV.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = FireTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -44,6 +46,7 @@
 				000000000000000000000B01 /* App/FireTV.swift */,
 				000000000000000000000B06 /* App/ProgramGuide.swift */,
 				000000000000000000000B07 /* App/VIERATuner.swift */,
+				000000000000000000000B08 /* App/RemoteAction.swift */,
 				000000000000000000000B02 /* App/Probe.swift */,
 				000000000000000000000B03 /* Frameworks/FireTVCore.xcframework */,
 				000000000000000000000B05 /* FireTV.xcconfig */,
@@ -130,6 +133,7 @@
 				000000000000000000000D01 /* App/FireTV.swift in Sources */,
 				000000000000000000000D05 /* App/ProgramGuide.swift in Sources */,
 				000000000000000000000D06 /* App/VIERATuner.swift in Sources */,
+				000000000000000000000D07 /* App/RemoteAction.swift in Sources */,
 				000000000000000000000D02 /* App/Probe.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

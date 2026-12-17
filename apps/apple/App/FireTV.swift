@@ -14,7 +14,7 @@ import Security
             }
             .preferredColorScheme(.dark)
             #if os(macOS)
-            .frame(width:480,height:790)
+            .frame(width:480,height:650)
             #endif
         }
         #if os(macOS)
@@ -117,77 +117,6 @@ private struct VolumeEnvelope: Decodable {
         let steps: [Step]
     }
     let result: Result
-}
-
-enum RemoteAction: Equatable {
-    case connect, app, up, down, left, right, select, back, home
-
-    case wake, sleep
-    case volumeUp, volumeDown, mute
-    case playPause, stop, rewind, fastForward
-    case menu, guide, tv, channelUp, channelDown
-    case terrestrial, bs, cs, info, captions, audio
-
-    case volume(Int?)
-    case tune(Listing)
-
-    var isDirection: Bool {
-        switch self {
-        case .up, .down, .left, .right: true
-        default: false
-        }
-    }
-
-    // Keep this allowlist in sync with internal/firetv/client.go.
-    private var definition: (label: String, code: Int?, token: String) {
-        switch self {
-        case .connect: ("接続する", nil, "connect")
-        case .app: ("前面アプリを更新", nil, "app")
-        case .home: ("ホーム", 3, "home")
-        case .back: ("戻る", 4, "back")
-        case .up: ("上", 19, "up")
-        case .down: ("下", 20, "down")
-        case .left: ("左", 21, "left")
-        case .right: ("右", 22, "right")
-        case .select: ("決定", 23, "select")
-        case .wake: ("電源を入れる", 224, "power:on")
-        case .sleep: ("スリープにする", 223, "power:off")
-        case .volumeUp: ("音量を上げる", 24, "volume_up")
-        case .volumeDown: ("音量を下げる", 25, "volume_down")
-        case .mute: ("消音・解除", 164, "mute")
-        case .playPause: ("再生・一時停止", 85, "play_pause")
-        case .stop: ("停止", 86, "stop")
-        case .rewind: ("早戻し", 89, "rewind")
-        case .fastForward: ("早送り", 90, "fast_forward")
-        case .menu: ("メニュー", 82, "menu")
-        case .guide: ("テレビの番組表", 172, "guide")
-        case .tv: ("テレビ放送", 170, "tv")
-        case .channelUp: ("チャンネル＋", 166, "channel_up")
-        case .channelDown: ("チャンネル−", 167, "channel_down")
-        case .terrestrial: ("地デジ", 236, "terrestrial")
-        case .bs: ("BS", 238, "bs")
-        case .cs: ("CS", 239, "cs")
-        case .info: ("番組情報", 165, "info")
-        case .captions: ("字幕", 175, "captions")
-        case .audio: ("音声切替", 222, "audio_track")
-        case .tune(let show):
-            (show.station.source.name, show.station.rawValue + 7, "channel:\(show.station.rawValue)")
-        case .volume(let value):
-            if let value { ("音量 \(value)", nil, "volume:\(value)") }
-            else { ("音量を確認", nil, "volume") }
-        }
-    }
-
-    var rawValue: String { definition.token }
-    var label: String { definition.label }
-    static let volumeCommand = "cmd media_session volume --stream 3"
-    var keyCommand: String? {
-        if case .volume(let value?) = self {
-            return "\(Self.volumeCommand) --set \(value) --get"
-        }
-        return definition.code.map { "input keyevent \($0)" }
-    }
-
 }
 
 // Store the private SecKey itself. No export to UserDefaults, files, or iCloud.
@@ -874,11 +803,15 @@ struct Control: View {
 private struct RemotePanel: View {
     @ObservedObject var tv: Television
     let send: (RemoteAction) -> Void
-    @State private var broadcast = false
+    @State private var panel = Panel.basic
+    @State private var sidePanel = Panel.numbers
+    @State private var pendingColor: RemoteAction?
+    @AppStorage("remoteFavoriteApp") private var favoriteApp = ""
     @StateObject private var guide = GuideStore()
     @State private var showGuide = false
     @State private var showVolume = false
     @State private var showPower = false
+    @State private var showLimitations = false
     @Environment(\.scenePhase) private var phase
     @State private var confirmForget = false
     @AppStorage("volumeShortcut") private var shortcut = -1
@@ -896,19 +829,19 @@ private struct RemotePanel: View {
                 let wide = tv.connected && geometry.size.width >= 660
                 let layout = wide
                     ? AnyLayout(HStackLayout(alignment: .center, spacing: 32))
-                    : AnyLayout(VStackLayout(spacing: 12))
+                    : AnyLayout(VStackLayout(spacing: 5))
                 layout {
-                    VStack(spacing: 12) {
+                    VStack(spacing: 6) {
                         header
                         Text(tv.message)
                             .font(.callout)
                             .foregroundStyle(tv.failed ? Color.orange : .secondary)
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
+                            .frame(maxWidth: .infinity, minHeight: tv.connected ? 21 : 44, alignment: .topLeading)
                             .accessibilityIdentifier("remote.status")
                         if tv.connected {
                             if wide {
-                                details
-                                broadcastKeys
+                                panelPicker(wide: true)
+                                selectedKeys(sidePanel)
                             }
                         } else {
                             connection
@@ -920,14 +853,29 @@ private struct RemotePanel: View {
                         keypad(wide: wide)
                     }
                 }
-                .padding(16)
-                .frame(maxWidth: wide ? 880 : 440, minHeight: geometry.size.height)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .frame(maxWidth: wide ? 880 : 440, minHeight: geometry.size.height, alignment: .top)
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
         }
         .background(Color(red: 0.045, green: 0.08, blue: 0.13).ignoresSafeArea())
         .tint(.mint)
+        .alert("付属リモコンで使う機能", isPresented: $showLimitations) {
+            Button("閉じる") {}
+        } message: {
+            Text("BS/CS 4K、クイック設定、音声認識、1.3倍再生、30秒送りは未対応です。10/0は0キーを送信します。")
+        }
+        .confirmationDialog("色ボタンの送信", isPresented: Binding(
+            get: { pendingColor != nil },
+            set: { if !$0 { pendingColor = nil } }
+        ), titleVisibility: .visible, presenting: pendingColor) { action in
+            Button("「\(action.label)」を送信") { send(action) }
+            Button("キャンセル", role: .cancel) {}
+        } message: { _ in
+            Text("画面によっては削除などに割り当てられています。テレビの表示を確認してください。")
+        }
         .sheet(isPresented: $showGuide) {
             GuidePanel(guide: guide, tv: tv, send: send)
         }
@@ -936,11 +884,16 @@ private struct RemotePanel: View {
                 .presentationDetents([.medium, .large])
         }
         .onChange(of: phase) { _, state in
-            if state == .background { showPower = false }
+            if state == .background {
+                showPower = false
+                pendingColor = nil
+            }
         }
         .onChange(of: tv.connected) { _, _ in
             showPower = false
-            broadcast = false
+            panel = .basic
+            sidePanel = .numbers
+            pendingColor = nil
             showVolume = false
             showGuide = false
         }
@@ -954,7 +907,7 @@ private struct RemotePanel: View {
     private var header: some View {
         HStack {
             VStack(alignment: .leading, spacing: 6) {
-                Label("Fire TV", systemImage: "tv").font(.title.bold())
+                Label("Fire TV", systemImage: "tv").font(.title2.bold())
                 HStack {
                     if tv.busy && !tv.connected { ProgressView().controlSize(.small).accessibilityHidden(true) }
                     Text(state).font(.subheadline.bold())
@@ -975,10 +928,15 @@ private struct RemotePanel: View {
             .accessibilityHint("EPG.pwから東京の番組表を取得します")
             if tv.connected {
                 Menu {
+                    if !tv.current.isEmpty { Text(tv.current) }
+                    if !tv.focus.isEmpty { Text(tv.focus) }
                     Button { send(.app) } label: {
                         Label(RemoteAction.app.label, systemImage: "arrow.clockwise")
                     }
                     .disabled(tv.busy)
+                    Button { showLimitations = true } label: {
+                        Label("付属リモコンとの違い", systemImage: "info.circle")
+                    }
                     Button(role: .destructive) { tv.stopManually() } label: {
                         Label("切断", systemImage: "wifi.slash")
                     }
@@ -1101,76 +1059,204 @@ private struct RemotePanel: View {
         }
     }
 
-    private var details: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("前面アプリ").font(.headline)
-            Text(tv.current.isEmpty ? "更新ボタンで確認" : tv.current)
-                .font(.callout.monospaced())
-            if !tv.focus.isEmpty { Text(tv.focus).font(.footnote) }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+    private enum Panel: String, CaseIterable {
+        case basic = "基本", numbers = "選局", media = "再生", apps = "アプリ"
     }
 
-    private var broadcastKeys: some View {
-        VStack(spacing: 8) {
-            HStack {
-                key(.tv)
-                key(.guide)
+    private func panelPicker(wide: Bool) -> some View {
+        Picker("操作パネル", selection: wide ? $sidePanel : $panel) {
+            ForEach(Panel.allCases.filter { !wide || $0 != .basic }, id: \.self) { item in
+                Text(item.rawValue).tag(item)
             }
-            HStack {
-                key(.channelDown)
-                key(.channelUp)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .controlSize(.large)
+        .frame(maxWidth: .infinity, minHeight: 36)
+    }
+
+    private var colorKeys: some View {
+        HStack(spacing: 8) {
+            colorKey(.blue, .blue)
+            colorKey(.red, .red)
+            colorKey(.green, .green)
+            colorKey(.yellow, .yellow)
+        }
+    }
+
+    private func colorKey(_ action: RemoteAction, _ color: Color) -> some View {
+        Button {
+            pendingColor = action
+        } label: {
+            VStack(spacing: 5) {
+                Text(action.label).font(.subheadline.bold()).foregroundStyle(.white)
+                Capsule().fill(color).frame(width: 32, height: 5)
             }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!tv.canSend(action))
+        .accessibilityLabel("\(action.label)ボタン")
+        .accessibilityIdentifier("remote.\(action.rawValue)")
+    }
+
+    private var numberKeys: some View {
+        VStack(spacing: 5) {
             HStack {
                 key(.terrestrial)
                 key(.bs)
                 key(.cs)
+                key(.input)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 5) {
+                ForEach(RemoteNumber.allCases, id: \.self) { n in
+                    key(.number(n))
+                }
             }
             HStack {
-                key(.info)
-                key(.captions)
-                key(.audio)
+                key(.channelDown)
+                key(.mute, "speaker.slash.fill")
+                key(.channelUp)
+            }
+            colorKeys
+        }
+    }
+
+    private var navigationKeys: some View {
+        VStack(spacing: 5) {
+            HStack {
+                key(.guide)
+                key(.launch(.recordings))
+                key(.input)
+            }
+            Grid(horizontalSpacing: 8, verticalSpacing: 5) {
+                GridRow {
+                    key(.channelUp)
+                    key(.up, "chevron.up")
+                    key(.mute, "speaker.slash.fill")
+                }
+                GridRow {
+                    key(.left, "chevron.left")
+                    key(.select)
+                    key(.right, "chevron.right")
+                }
+                GridRow {
+                    key(.channelDown)
+                    key(.down, "chevron.down")
+                    key(.data)
+                }
+            }
+            HStack {
+                key(.back, "arrow.uturn.backward")
+                key(.home, "house.fill")
+                key(.menu, "line.3.horizontal")
             }
         }
     }
 
-    private func keypad(wide: Bool) -> some View {
-        VStack(spacing: 10) {
-            if !wide {
-                Picker("操作パネル", selection: $broadcast) {
-                    Text("リモコン").tag(false)
-                    Text("テレビ放送").tag(true)
-                }
-                .pickerStyle(.segmented)
-            }
-            if broadcast && !wide {
-                broadcastKeys
-            } else {
-                Grid(horizontalSpacing: 8, verticalSpacing: 8) {
-                    GridRow {
-                        key(.menu, "line.3.horizontal")
-                        key(.up, "chevron.up")
-                        key(.mute, "speaker.slash.fill")
-                    }
-                    GridRow {
-                        key(.left, "chevron.left")
-                        key(.select)
-                        key(.right, "chevron.right")
-                    }
-                    GridRow {
-                        key(.back, "arrow.uturn.backward")
-                        key(.down, "chevron.down")
-                        key(.home, "house.fill")
-                    }
-                }
+    private var transport: some View {
+        HStack {
+            key(.rewind, "backward.fill")
+            key(.playPause, "playpause.fill")
+            key(.stop, "stop.fill")
+            key(.fastForward, "forward.fill")
+        }
+    }
+
+    private var mediaKeys: some View {
+        VStack(spacing: 5) {
+            HStack {
+                key(.tv)
+                key(.launch(.recordings))
             }
             HStack {
+                key(.info)
+                key(.audio)
+                key(.captions)
+            }
+            colorKeys
+            HStack {
                 key(.rewind, "backward.fill")
-                key(.playPause, "playpause.fill")
                 key(.stop, "stop.fill")
                 key(.fastForward, "forward.fill")
+            }
+            HStack {
+                key(.previous, "backward.end.fill")
+                key(.playPause, "playpause.fill")
+                key(.next, "forward.end.fill")
+            }
+            HStack {
+                key(.skipBackward)
+                key(.mute, "speaker.slash.fill")
+                key(.skipForward)
+            }
+            Text("時間戻し・送りの秒数は再生アプリによって異なります。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private var appKeys: some View {
+        VStack(spacing: 5) {
+            HStack {
+                if let favorite = TVApp(rawValue: favoriteApp) {
+                    Button { send(.launch(favorite)) } label: {
+                        Label(favorite.target.name, systemImage: "star.fill")
+                            .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                            .background(.mint.opacity(0.13), in: RoundedRectangle(cornerRadius: 16))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(tv.busy)
+                    .accessibilityLabel("マイアプリ、\(favorite.target.name)")
+                }
+                Menu {
+                    Picker("マイアプリ", selection: $favoriteApp) {
+                        Text("未登録").tag("")
+                        ForEach(TVApp.allCases, id: \.self) { app in
+                            Text(app.target.name).tag(app.rawValue)
+                        }
+                    }
+                } label: {
+                    Label(favoriteApp.isEmpty ? "マイアプリを登録" : "変更", systemImage: "star")
+                        .frame(minHeight: 44)
+                }
+                .accessibilityLabel("この端末のマイアプリを選択")
+            }
+            HStack {
+                key(.launch(.myviera))
+                key(.launch(.recordings))
+            }
+            HStack { key(.launch(.primevideo)); key(.launch(.netflix)) }
+            HStack { key(.launch(.tver)); key(.launch(.unext)) }
+            HStack { key(.launch(.hulu)); key(.launch(.abema)) }
+            HStack { key(.launch(.disneyplus)); key(.launch(.youtube)) }
+            Text("マイアプリはこの端末に保存されます。テレビ側の登録は変わりません。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private func selectedKeys(_ item: Panel) -> some View {
+        switch item {
+        case .basic: navigationKeys
+        case .numbers: numberKeys
+        case .media: mediaKeys
+        case .apps: appKeys
+        }
+    }
+
+    private func keypad(wide: Bool) -> some View {
+        VStack(spacing: 5) {
+            if wide {
+                navigationKeys
+                transport
+            } else {
+                panelPicker(wide: false)
+                VStack(spacing: 5) {
+                    selectedKeys(panel)
+                    if panel == .basic { transport }
+                }
+                .frame(minHeight: 338, alignment: .top)
             }
             HStack {
                 key(.volumeDown, "speaker.minus.fill")
@@ -1179,12 +1265,12 @@ private struct RemotePanel: View {
                     send(.volume(nil))
                 } label: {
                     Label("音量", systemImage: "slider.horizontal.3")
-                        .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 48)
+                        .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .disabled(tv.busy)
                 if shortcut >= 0 {
                     Button { send(.volume(shortcut)) } label: {
-                        Text("★ \(shortcut)").bold().frame(maxWidth: .infinity, minHeight: 48)
+                        Text("★ \(shortcut)").bold().frame(maxWidth: .infinity, minHeight: 44)
                             .background(.mint.opacity(0.13), in: RoundedRectangle(cornerRadius: 18))
                     }
                     .disabled(tv.busy)
@@ -1193,7 +1279,7 @@ private struct RemotePanel: View {
                 key(.volumeUp, "speaker.plus.fill")
             }
         }
-        .frame(maxWidth: 360)
+        .frame(maxWidth: 396)
     }
 
     private func key(_ action: RemoteAction, _ icon: String? = nil) -> some View {
@@ -1205,10 +1291,15 @@ private struct RemotePanel: View {
                 if let icon {
                     Image(systemName: icon).font(.title2.bold())
                 } else {
-                    Text(action.label).font(primary ? .title3.bold() : .subheadline.bold())
+                    if case .number = action {
+                        Text(action.label).font(.title2.bold().monospacedDigit())
+                    } else {
+                        Text(action.label).font(primary ? .title3.bold() : .subheadline.bold())
+                            .minimumScaleFactor(0.8)
+                    }
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: primary ? 64 : 48)
+            .frame(maxWidth: .infinity, minHeight: primary ? 52 : 44)
             .foregroundStyle(action == .select ? Color.black : .white)
             .background(action == .select ? Color.mint : .white.opacity(primary ? 0.17 : 0.085),
                         in: RoundedRectangle(cornerRadius: 18))

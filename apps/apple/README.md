@@ -27,3 +27,17 @@ Goの internal/firetv が操作計画を作り、bridge/apple の非同期APIを
 ## 実測 2026-12-16
 
 物理iPhone（iOS 27.3）で、GoコアをリンクしたアプリからSwiftADBでVIERAに直接接続した。Macはビルド・起動・ログ取得と前面状態の独立確認に使用。キー操作の中継は行っていない。放送アプリからホームに移動し、UI AutomatorのフォーカスIDがホーム、映画、ホームの順に変化した。音量キーや決定キーは送っていない。実機でのPNG転送や長時間利用は今回の対象外。
+
+## リモコンの検証
+
+「基本」「選局」「再生」「アプリ」から操作する。横長表示では十字キーを右側に固定する。「マイアプリ」の登録先は端末内に保存する。色キーはテレビの表示を確認してから送信する。BS/CS 4K、クイック設定、音声認識、1.3倍再生、固定30秒送りは付属リモコンを使う。時間送りの秒数は再生アプリに依存する。
+
+Goコアの生成後、リポジトリのルートから次の手順で数字キー、色キー、アプリ起動などの送信内容を検証できる。ブリッジには合成応答だけを返し、テレビに接続しない。
+
+```sh
+cd apps/apple
+lib=Frameworks/FireTVCore.xcframework/macos-arm64
+mkdir -p build
+xcrun swiftc -swift-version 6 -I "$lib/Headers" -L "$lib" -lFireTVCore -framework SystemConfiguration -lresolv App/{ProgramGuide,RemoteAction,Probe}.swift Tests/RemoteActionTests.swift -o build/RemoteActionTests
+build/RemoteActionTests
+```
