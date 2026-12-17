@@ -18,6 +18,22 @@ open apps/apple/FireTV.xcodeproj
 - ADB鍵は端末ごとにキーチェーンに保存する。初回は自分のテレビとアプリの指紋が一致することを確認し、継続利用する場合はテレビで「常に許可」を選ぶ。MacとiPhoneは別々に承認する。未接続時に「自動接続」をオフにできる。「接続鍵と履歴を削除」はテレビ側の許可リストには影響しない。
 - 自動試験は実機使用許可がある場合だけ使用する。起動時に FIRETV_HOST に対象IP、FIRETV_TEST に navigation を同時に渡すと接続後にホーム→右→左を実行する。ホームが前面でなければ後続を中止する。端末情報や起動引数は共有スキームに保存しない。
 
+## 実機を使わないCIとローカル検証
+
+Apple Silicon Macに `go.mod` 指定のGoと、macOS・iOS・iOS SimulatorのSDKを含むXcodeを用意し、リポジトリのルートで実行する。GitHub Actionsの [Apple workflow](../../.github/workflows/apple.yml) は [macos-26（arm64）](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md) のXcode 26.6で同じスクリプトを実行する。
+
+```sh
+# 既定は /Applications/Xcode.app。CIと同じ名前でインストールした場合は次の行を有効にする。
+# export DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer
+./scripts/check-apple.sh
+```
+
+1. Goコアとブリッジからarm64のXCFrameworkを毎回生成する（iOS、iOS Simulator、macOS）。
+2. `Package.resolved` の依存を使い、macOSとiOS Simulator向けに署名なしでDebugビルドする。初回はパッケージ取得にネットワークが必要。開発チーム、Local.xcconfig、シミュレータの起動は不要。
+3. 生成したmacOSライブラリに `App/Probe.swift` と `Tests/RunProbes.swift` をリンクし、アプリを起動せずに合成自己診断を実行する。実機用の環境変数は解除し、外部ADBは無効にする。成功時は `7/7 passed` を表示する。ビルド失敗、件数の不一致、診断の失敗・例外は非ゼロで終了する。
+
+出力は各worktreeの `apps/apple/Frameworks/` と `apps/apple/build/` に置く。自動実行の対象はPRとmainへのpushのうち、Appleアプリ、ブリッジ、`internal/`、Goモジュール定義、スクリプト、Apple workflowまたはActionsロックに変更がある場合。既存のGo CIは独立して実行する。
+
 ## 構成
 
 Goの internal/firetv が操作計画を作り、bridge/apple の非同期APIを経由してSwift側が要求を受け取る。制御情報はJSON、データは長さ付きバッファ。ジョブと要求の番号を照合して二重処理を防ぐ。通信中のキャンセルや結果不明時にはキーを自動再送しない。CLIは internal/adbexec を経由して外部adbを利用する。

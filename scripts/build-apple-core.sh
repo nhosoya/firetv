@@ -6,7 +6,8 @@ root="$PWD"
 here="$root/apps/apple"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 export GOPROXY=off GOWORK=off GOTOOLCHAIN=local
-unset FIRETV_ADB FIRETV_TARGET
+unset FIRETV_TARGET FIRETV_HOST FIRETV_TEST
+export FIRETV_ADB=/usr/bin/false
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 build_slice() {
