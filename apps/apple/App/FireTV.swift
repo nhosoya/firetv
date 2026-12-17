@@ -5,7 +5,7 @@ import Network
 import CryptoKit
 import Security
 
-@main struct FireTV: App {
+@main struct Tvia: App {
     var body: some Scene {
         WindowGroup {
             TabView {
@@ -122,7 +122,7 @@ private struct VolumeEnvelope: Decodable {
 
 // Store the private SecKey itself. No export to UserDefaults, files, or iCloud.
 private enum RemoteIdentity {
-    private static let tag = Data("FireTV.adb.identity.v1".utf8)
+    private static let tag = Data("com.nhosoya.tvia.adb.identity.v1".utf8)
     private static var query: [String: Any] {
         [kSecClass as String: kSecClassKey,
          kSecAttrKeyClass as String: kSecAttrKeyClassPrivate,
@@ -258,9 +258,9 @@ struct TVCandidate: Hashable {
 
 @MainActor final class Television: ObservableObject {
     #if os(macOS)
-    private static let deviceName = "FireTV-Mac"
+    private static let deviceName = "Tvia-Mac"
     #else
-    private static let deviceName = "FireTV-iPhone"
+    private static let deviceName = "Tvia-iPhone"
     #endif
 
     @Published var host: String
@@ -462,7 +462,7 @@ struct TVCandidate: Hashable {
 
     func report(_ message: String) {
         self.message = message
-        print("FireTV: \(message)")
+        print("Tvia: \(message)")
         fflush(nil)
     }
 
@@ -1035,12 +1035,12 @@ private struct RemotePanel: View {
         HStack {
             VStack(alignment: .leading, spacing: 6) {
                 if tv.connected {
-                    Text(tv.message == "接続しました" ? "Fire TV" : tv.message)
+                    Text(tv.message == "接続しました" ? "Tvia" : tv.message)
                         .font(.caption).lineLimit(2).minimumScaleFactor(0.8)
                         .foregroundStyle(tv.failed ? Color.orange : .secondary)
                         .accessibilityIdentifier("remote.status")
                 } else {
-                    Label("Fire TV", systemImage: "tv").font(.title2.bold())
+                    Label("Tvia", systemImage: "tv").font(.title2.bold())
                 }
                 HStack {
                     if tv.busy && !tv.connected { ProgressView().controlSize(.small).accessibilityHidden(true) }

@@ -1,6 +1,8 @@
-# FireTV • Apple向け実機検証版
+# Tvia • Apple向け実機検証版
 
 SwiftUIとGoコアを使用するmacOS・iOS・iPadOS向けの検証用アプリ。Apple Silicon Mac、Go 1.27.5、Xcode 27.3でビルド確認済み。最低バージョンはmacOS 14、iOS 17。arm64のみ。
+
+アプリ名は Tvia、バンドルIDは `com.nhosoya.tvia`。旧版の FireTV とは別のアプリとしてインストールされ、接続履歴やADB鍵は引き継がない。Xcodeのプロジェクト名とスキーム名は FireTV のまま。
 
 ## ビルド
 
