@@ -865,7 +865,7 @@ private struct RemotePanel: View {
         .alert("付属リモコンで使う機能", isPresented: $showLimitations) {
             Button("閉じる") {}
         } message: {
-            Text("BS/CS 4K、クイック設定、音声認識、1.3倍再生、30秒送りは未対応です。10/0は0キーを送信します。")
+            Text("BS/CS 4Kの専用キーは未特定です。クイック設定の直接起動にはテレビ側の権限が必要です。Alexaへの音声送信には対応していません。1.3倍再生と固定30秒送りは再生アプリに依存します。10/0は0キーを送信します。")
         }
         .confirmationDialog("色ボタンの送信", isPresented: Binding(
             get: { pendingColor != nil },

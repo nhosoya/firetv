@@ -29,6 +29,7 @@
 | inspect | ui、screenshot、statusを順に1度ずつ取得 |
 | home / back / up / down / left / right / select | ホーム、戻る、十字キー、決定 |
 | play / pause | 再生・一時停止の個別キー。アプリにより非対応 |
+| epg | Fire TVの番組表を `livetv://showEpg` で開く。引数なし。VIERAで表示を確認 |
 | tv / guide | テレビキー170、番組表キー172。後者は表示未確認 |
 | channel 1〜12 / channel_up / channel_down | 数字キーまたは選局キー。放送アプリで使用。実測は数字1、2、6 |
 | terrestrial / bs / cs | 地上デジタル・BS・CS。4K専用キーは未特定 |

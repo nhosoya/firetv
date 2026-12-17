@@ -48,7 +48,7 @@ func TestStatus(t *testing.T) {
 
 func TestScope(t *testing.T) {
 	c := Client{runContext: func(context.Context, ...string) ([]byte, error) { t.Fatal("unexpected adb"); return nil, nil }}
-	for _, args := range [][]string{{"volume", "-1"}, {"volume", "01"}, {"volume", "4;id"}, {"volume", "999999999999"}, {"power", ""}, {"power", "reboot"}, {"delete"}, {"record"}, {"settings"}, {"channel", "13"}, {"hdmi", "5"}, {"launch", "other"}, {"search", " "}, {"select", "extra"}, {"search"}} {
+	for _, args := range [][]string{{"volume", "-1"}, {"volume", "01"}, {"volume", "4;id"}, {"volume", "999999999999"}, {"power", ""}, {"power", "reboot"}, {"delete"}, {"record"}, {"settings"}, {"channel", "13"}, {"hdmi", "5"}, {"epg", "other"}, {"launch", "other"}, {"search", " "}, {"select", "extra"}, {"search"}} {
 		if err := c.Execute(args[0], args[1:], "none", 0, Result{}); err == nil {
 			t.Fatal(args)
 		}

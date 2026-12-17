@@ -53,7 +53,7 @@ func Known(cmd string) bool {
 	}
 	_, ok := keys[cmd]
 	switch cmd {
-	case "power", "volume", "connect", "apps", "launch", "search", "channel", "hdmi", "open", "resolve", "playback":
+	case "power", "volume", "connect", "apps", "launch", "search", "channel", "hdmi", "open", "resolve", "playback", "epg":
 		return true
 	}
 	return ok
@@ -72,6 +72,8 @@ func action(cmd, arg string) (string, error) {
 		return fmt.Sprintf("input keyevent %d", code), nil
 	}
 	switch cmd {
+	case "epg":
+		return "am start -a android.intent.action.VIEW -d livetv://showEpg -p com.amazon.tv.livetv", nil
 	case "power":
 		if code, ok := map[string]int{"on": 224, "off": 223, "toggle": 26}[arg]; ok {
 			return fmt.Sprintf("input keyevent %d", code), nil

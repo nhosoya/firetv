@@ -76,7 +76,7 @@ enum RemoteAction: Equatable {
         case .rewind: ("早戻し", 89, "rewind")
         case .fastForward: ("早送り", 90, "fast_forward")
         case .menu: ("メニュー", 82, "menu")
-        case .guide: ("番組表", 172, "guide")
+        case .guide: ("番組表", nil, "epg")
         case .tv: ("テレビ放送", 170, "tv")
         case .channelUp: ("チャンネル＋", 166, "channel_up")
         case .channelDown: ("チャンネル−", 167, "channel_down")
@@ -112,6 +112,9 @@ enum RemoteAction: Equatable {
     var keyCommand: String? {
         if case .volume(let value?) = self {
             return "\(Self.volumeCommand) --set \(value) --get"
+        }
+        if self == .guide {
+            return "am start -a android.intent.action.VIEW -d livetv://showEpg -p com.amazon.tv.livetv"
         }
         if case .launch(let app) = self {
             return "am start -n \(app.target.component)"

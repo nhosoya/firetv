@@ -101,6 +101,7 @@ esac
 	for cmd, key := range map[string]int{"home": 3, "back": 4, "up": 19, "down": 20, "left": 21, "right": 22, "select": 23, "play": 126, "pause": 127, "tv": 170, "guide": 172, "channel_up": 166, "channel_down": 167} {
 		check([]string{cmd}, cmd, fmt.Sprintf("shell\ninput keyevent %d", key), "status", false)
 	}
+	check([]string{"epg"}, "epg", "shell\nam start -a android.intent.action.VIEW -d livetv://showEpg -p com.amazon.tv.livetv", "status", false)
 	for n := 1; n <= 9; n++ {
 		check([]string{"channel", fmt.Sprint(n)}, "channel", fmt.Sprintf("shell\ninput keyevent %d", n+7), "status", false)
 	}

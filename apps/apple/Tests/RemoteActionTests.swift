@@ -4,7 +4,7 @@ import FireTVCore
 
 @main enum RemoteActionTests {
     static func main() async throws {
-        let keys: [RemoteAction] = [.blue, .red, .green, .yellow, .input, .data,
+        let keys: [RemoteAction] = [.guide, .blue, .red, .green, .yellow, .input, .data,
                                     .previous, .next, .skipBackward, .skipForward]
         let numbers = RemoteNumber.allCases.map(RemoteAction.number)
         precondition(numbers.map(\.keyCommand) == [8,9,10,11,12,13,14,15,16,7,227,228].map { "input keyevent \($0)" })

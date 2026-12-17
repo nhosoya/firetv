@@ -26,7 +26,7 @@ const usage = `Usage: firetv [options] COMMAND [ARG] [options]
     observe: use UI data first, capture a temporary PNG when needed
   home | back | up | down | left | right | select | play | pause
   play_pause | stop | rewind | fast_forward | previous | next | skip_backward | skip_forward
-  tv | terrestrial | bs | cs | guide | channel 1..12 | channel_up | channel_down
+  tv | terrestrial | bs | cs | guide | epg | channel 1..12 | channel_up | channel_down
   input | hdmi 1..4 | menu | info | data | captions | audio_track | blue | red | green | yellow
   launch youtube|netflix|primevideo|tver|unext|disneyplus|myviera|hulu|abema|silk|nordvpn|recordings|live
   search QUERY | resolve youtube:VIDEO_ID|netflix:TITLE_ID|netflix:watch:VIDEO_ID
