@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		000000000000000000000D09 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000B09 /* AppIcon.icon */; };
 		000000000000000000000D01 /* App/FireTV.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000B01 /* App/FireTV.swift */; };
 		000000000000000000000D05 /* App/ProgramGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000B06 /* App/ProgramGuide.swift */; };
 		000000000000000000000D06 /* App/VIERATuner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000B07 /* App/VIERATuner.swift */; };
@@ -17,6 +18,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		000000000000000000000B09 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = App/AppIcon.icon; sourceTree = "<group>"; };
 		000000000000000000000B01 /* App/FireTV.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/FireTV.swift; sourceTree = "<group>"; };
 		000000000000000000000B06 /* App/ProgramGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/ProgramGuide.swift; sourceTree = "<group>"; };
 		000000000000000000000B07 /* App/VIERATuner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/VIERATuner.swift; sourceTree = "<group>"; };
@@ -43,6 +45,7 @@
 		000000000000000000000A03 = {
 			isa = PBXGroup;
 			children = (
+				000000000000000000000B09 /* AppIcon.icon */,
 				000000000000000000000B01 /* App/FireTV.swift */,
 				000000000000000000000B06 /* App/ProgramGuide.swift */,
 				000000000000000000000B07 /* App/VIERATuner.swift */,
@@ -120,6 +123,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				000000000000000000000D09 /* AppIcon.icon in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

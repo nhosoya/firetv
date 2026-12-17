@@ -1,0 +1,19 @@
+{
+  "fill" : { "automatic-gradient" : "extended-srgb:0.03529,0.11765,0.24706,1.00000" },
+  "groups" : [
+    {
+      "layers" : [
+        { "image-name" : "Ring.svg", "name" : "Navigation" }
+      ],
+      "shadow" : { "kind" : "neutral", "opacity" : 0.45 },
+      "translucency" : { "enabled" : true, "value" : 0.5 }
+    },
+    {
+      "layers" : [
+        { "image-name" : "Select.svg", "name" : "Select" }
+      ],
+      "shadow" : { "kind" : "neutral", "opacity" : 0.35 }
+    }
+  ],
+  "supported-platforms" : { "squares" : "shared" }
+}
