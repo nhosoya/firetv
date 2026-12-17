@@ -899,7 +899,7 @@ private struct RemotePanel: View {
         .alert("付属リモコンで使う機能", isPresented: $showLimitations) {
             Button("閉じる") {}
         } message: {
-            Text("Alexaへの音声送信には対応していません。1.3倍再生と30秒送りはVIERAの録画再生画面で使えます。10/0は0キーを送信します。")
+            Text("Alexaへの音声送信には対応していません。チャプター移動、1.3倍再生、30秒送りはVIERAの録画再生画面で使えます。10/0は0キーを送信します。")
         }
         .confirmationDialog("色ボタンの送信", isPresented: Binding(
             get: { pendingColor != nil },
@@ -1186,14 +1186,12 @@ private struct RemotePanel: View {
             HStack { key(.audio); key(.captions); key(.info) }
             HStack { key(.skipBackward); key(.skipForward) }
             HStack {
-                key(.previous, "backward.end.fill")
-                key(.playPause, "playpause.fill")
-                key(.next, "forward.end.fill")
+                key(.playPause, "playpause.fill", title: "再生・一時停止")
+                key(.stop, "stop.fill", title: "停止")
             }
             HStack {
-                key(.rewind, "backward.fill")
-                key(.stop, "stop.fill")
-                key(.fastForward, "forward.fill")
+                key(.rewind, "backward.fill", title: "早戻し")
+                key(.fastForward, "forward.fill", title: "早送り")
             }
         }
     }
@@ -1274,9 +1272,9 @@ private struct RemotePanel: View {
                 }
                 VStack(spacing: 5) {
                     HStack(spacing: 5) {
-                        padKey(.previous, "backward.end.fill")
+                        padKey(.chapterPrev, "backward.end.fill")
                         padKey(.up, "chevron.up")
-                        padKey(.next, "forward.end.fill")
+                        padKey(.chapterNext, "forward.end.fill")
                     }
                     HStack(spacing: 5) {
                         padKey(.left, "chevron.left")

@@ -11,7 +11,13 @@ import FireTVCore
         precondition(!RemoteAction.isRecordingPlayer(package: "other", activity: ".PlayerActivity"))
         precondition(!RemoteAction.isRecordingPlayer(package: nil, activity: nil))
         precondition(RemoteAction.speed13.requiresRecording && RemoteAction.skip30.requiresRecording)
-        let keys: [RemoteAction] = [.satellite4K, .quickSettings, .speed13, .skip30,
+        precondition(RemoteAction.chapterPrev.requiresRecording && RemoteAction.chapterNext.requiresRecording)
+        precondition(RemoteAction.chapterPrev.keyCommand == "input keyevent KEYCODE_MEDIA_PREV_CHAPTER")
+        precondition(RemoteAction.chapterNext.keyCommand == "input keyevent KEYCODE_MEDIA_NEXT_CHAPTER")
+        precondition(RemoteAction.previous.keyCommand == "input keyevent 88")
+        precondition(RemoteAction.next.keyCommand == "input keyevent 87")
+        let keys: [RemoteAction] = [.chapterPrev, .chapterNext,
+                                    .satellite4K, .quickSettings, .speed13, .skip30,
                                     .guide, .blue, .red, .green, .yellow, .input, .data,
                                     .previous, .next, .skipBackward, .skipForward]
         let numbers = RemoteNumber.allCases.map(RemoteAction.number)
