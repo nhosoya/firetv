@@ -816,7 +816,6 @@ private struct RemotePanel: View {
     let send: (RemoteAction) -> Void
     @State private var panel = Panel.numbers
     @State private var showTools = false
-    @State private var pendingColor: RemoteAction?
     @AppStorage("remoteFavoriteApp") private var favoriteApp = ""
     @StateObject private var guide = GuideStore()
     @State private var showGuide = false
@@ -861,9 +860,9 @@ private struct RemotePanel: View {
             let size = geometry.size
             let fold = division(in: geometry)
             let across = fold.map { $0.height > $0.width } ?? (size.width >= 680 && size.width > size.height)
-            let split = across ? (fold?.minX ?? size.width / 2) : (fold?.minY ?? max(0, size.height - 404))
+            let split = across ? (fold?.minX ?? size.width / 2) : (fold?.minY ?? max(0, size.height - 354))
             let end = across ? (fold?.maxX ?? split) : (fold?.maxY ?? split)
-            let compact = !across && fold == nil && size.height < 705
+            let compact = !across && fold == nil && size.height < 665
             let layout = across ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             if tv.connected {
                 let shortGuide = compact && showGuide
@@ -935,21 +934,12 @@ private struct RemotePanel: View {
                 tools
             }
             .padding()
-            .presentationDetents([.height(360), .large])
+            .presentationDetents([.height(390), .large])
         }
         .alert("付属リモコンで使う機能", isPresented: $showLimitations) {
             Button("閉じる") {}
         } message: {
             Text("Alexaへの音声送信には対応していません。チャプター移動、1.3倍再生、30秒送りはVIERAの録画再生画面で使えます。10/0は0キーを送信します。")
-        }
-        .confirmationDialog("色ボタンの送信", isPresented: Binding(
-            get: { pendingColor != nil },
-            set: { if !$0 { pendingColor = nil } }
-        ), titleVisibility: .visible, presenting: pendingColor) { action in
-            Button("「\(action.label)」を送信") { send(action) }
-            Button("キャンセル", role: .cancel) {}
-        } message: { _ in
-            Text("画面によっては削除などに割り当てられています。テレビの表示を確認してください。")
         }
         .sheet(isPresented: $showVolume) {
             VolumePanel(tv: tv, shortcut: $shortcut, send: send)
@@ -958,13 +948,11 @@ private struct RemotePanel: View {
         .onChange(of: phase) { _, state in
             if state == .background {
                 showPower = false
-                pendingColor = nil
             }
         }
         .onChange(of: tv.connected) { _, _ in
             showPower = false
             showTools = false
-            pendingColor = nil
             showVolume = false
             showGuide = false
         }
@@ -1151,7 +1139,7 @@ private struct RemotePanel: View {
     }
 
     private enum Panel: String, CaseIterable {
-        case numbers = "選局", media = "再生", apps = "アプリ", more = "その他"
+        case numbers = "選局", controls = "操作", apps = "アプリ", more = "その他"
     }
 
     private var toolButtons: some View {
@@ -1183,7 +1171,7 @@ private struct RemotePanel: View {
             Group {
                 switch panel {
                 case .numbers: numberKeys
-                case .media: mediaKeys
+                case .controls: controlKeys
                 case .apps: appKeys
                 case .more: moreKeys
                 }
@@ -1205,7 +1193,7 @@ private struct RemotePanel: View {
 
     private func colorKey(_ action: RemoteAction, _ color: Color) -> some View {
         Button {
-            pendingColor = action
+            send(action)
         } label: {
             VStack(spacing: 5) {
                 Text(action.label).font(.subheadline.bold()).foregroundStyle(.white)
@@ -1235,17 +1223,29 @@ private struct RemotePanel: View {
         }
     }
 
-    private var mediaKeys: some View {
+    private var controlKeys: some View {
         VStack(spacing: 5) {
-            HStack { key(.audio); key(.captions); key(.info) }
-            HStack { key(.skipBackward); key(.skipForward) }
-            HStack {
-                key(.playPause, "playpause.fill", title: "再生・一時停止")
-                key(.stop, "stop.fill", title: "停止")
+            colorKeys
+            directionPad
+        }
+    }
+
+    private var directionPad: some View {
+        VStack(spacing: 5) {
+            HStack(spacing: 5) {
+                padKey(.chapterPrev, "backward.end.fill")
+                padKey(.up, "chevron.up")
+                padKey(.chapterNext, "forward.end.fill")
             }
-            HStack {
-                key(.rewind, "backward.fill", title: "早戻し")
-                key(.fastForward, "forward.fill", title: "早送り")
+            HStack(spacing: 5) {
+                padKey(.left, "chevron.left")
+                padKey(.select)
+                padKey(.right, "chevron.right")
+            }
+            HStack(spacing: 5) {
+                padKey(.speed13, title: "1.3倍")
+                padKey(.down, "chevron.down")
+                padKey(.skip30, title: "+30秒")
             }
         }
     }
@@ -1279,7 +1279,12 @@ private struct RemotePanel: View {
             HStack { key(.input); key(.quickSettings) }
             HStack { key(.tv); key(.data) }
             HStack { key(.info); key(.audio); key(.captions) }
-            HStack { key(.menu); key(.mute) }
+            HStack {
+                key(.rewind, "backward.fill")
+                key(.playPause, "playpause.fill")
+                key(.stop, "stop.fill")
+                key(.fastForward, "forward.fill")
+            }
         }
     }
 
@@ -1318,7 +1323,6 @@ private struct RemotePanel: View {
                     key(.launch(.youtube), "play.rectangle.fill", title: "YouTube", stacked: true)
                     key(.launch(.netflix), "film", title: "Netflix", stacked: true)
                 }
-                colorKeys
             }
             HStack(spacing: 6) {
                 VStack(spacing: 5) {
@@ -1326,24 +1330,8 @@ private struct RemotePanel: View {
                     padKey(.volumeDown, "speaker.minus.fill")
                     volumeKey
                 }
-                VStack(spacing: 5) {
-                    HStack(spacing: 5) {
-                        padKey(.chapterPrev, "backward.end.fill")
-                        padKey(.up, "chevron.up")
-                        padKey(.chapterNext, "forward.end.fill")
-                    }
-                    HStack(spacing: 5) {
-                        padKey(.left, "chevron.left")
-                        padKey(.select)
-                        padKey(.right, "chevron.right")
-                    }
-                    HStack(spacing: 5) {
-                        padKey(.speed13, title: "1.3倍")
-                        padKey(.down, "chevron.down")
-                        padKey(.skip30, title: "+30秒")
-                    }
-                }
-                .frame(width: padWidth)
+                directionPad
+                    .frame(width: padWidth)
                 VStack(spacing: 5) {
                     padKey(.channelUp, title: "CH＋")
                     padKey(.channelDown, title: "CH−")
