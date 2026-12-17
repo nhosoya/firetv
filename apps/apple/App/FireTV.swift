@@ -351,11 +351,13 @@ struct TVCandidate: Hashable {
     }
 
     func sceneChanged(_ phase: ScenePhase) {
-        if phase != .active { directionHold?.end() }
+        foreground = phase == .active
+        if !foreground { directionHold?.end() }
         // Ignore transient inactive phases such as Control Center.
         guard phase != .inactive, phase != lastPhase else { return }
         lastPhase = phase
         if phase == .background {
+            recoveryTask?.cancel()
             stopSearch()
             candidates = []
             if waitingForPIN { cancelPIN() }
@@ -373,13 +375,16 @@ struct TVCandidate: Hashable {
         if connected, let client = link {
             let ticket = generation
             Task {
-                // Inspect SwiftADB and Network.framework locally. No TV command or
-                // extra round trip on a normal app switch.
+                // A local ADB socket can outlive the independent HTTPS service.
                 let ready = await client.isConnected()
                 let established = await client.isConnectionEstablished()
-                guard ticket == generation, active, !busy, !ready || !established else { return }
-                disconnect()
-                startAutomaticConnection()
+                guard ticket == generation, foreground, !busy else { return }
+                if !ready || !established {
+                    disconnect()
+                    startAutomaticConnection()
+                } else if httpsSaved {
+                    reconnectHTTPS()
+                }
             }
             return
         }
@@ -439,6 +444,9 @@ struct TVCandidate: Hashable {
     @Published private(set) var httpsNote = ""
     @Published var waitingForPIN = false
     private var remote: HTTPSRemote?
+    private var foreground = false
+    private var nextServiceStart = ContinuousClock.now
+    private var recoveryTask: Task<Void, Never>?
     private var nextHTTPSKey = ContinuousClock.now
 
     private func closeHTTPS() {
@@ -451,14 +459,20 @@ struct TVCandidate: Hashable {
     private func httpsError(_ error: Error) -> String {
         switch error {
         case HTTPSFailure.certificate: "証明書が変わりました。テレビを確認してください"
+        case let url as URLError where url.code == .cannotConnectToHost: "HTTPSへの接続を確立できません"
+        case let url as URLError where url.code == .timedOut: "HTTPS接続がタイムアウトしました"
+        case let url as URLError where url.code == .networkConnectionLost: "HTTPS通信が中断しました"
+        case HTTPSFailure.invalidResponse: "HTTPSの応答を確認できません"
         case HTTPSFailure.keychain: "キーチェーンを開けません"
         case HTTPSFailure.rejected: "HTTPS認証が拒否されました。再登録してください"
         default: "HTTPSに接続できません"
         }
     }
 
-    private func restoreHTTPS(_ ticket: Int) async {
-        guard defaults != nil, ticket == generation else { return }
+    private func restoreHTTPS(_ ticket: Int, allowStart: Bool = true, retryLater: Bool = true) async {
+        guard defaults != nil, ticket == generation, let client = link else { return }
+        recoveryTask?.cancel()
+        closeHTTPS()
         httpsNote = ""
         httpsSaved = false
         do {
@@ -466,13 +480,63 @@ struct TVCandidate: Hashable {
             httpsSaved = true
             let candidate = HTTPSRemote(host: host, saved: saved)
             remote = candidate
-            try await candidate.check()
-            guard ticket == generation else { return }
+            try await HTTPSRecovery.restore(
+                current: { ticket == self.generation && self.remote === candidate },
+                check: { try await candidate.check() },
+                mayStart: {
+                    guard allowStart, self.foreground, ContinuousClock.now >= self.nextServiceStart,
+                          let power = try? await self.read(client, "dumpsys power | grep mWakefulness=") else { return false }
+                    return self.foreground && HTTPSRecovery.awake(power)
+                },
+                start: {
+                    self.nextServiceStart = .now + .seconds(60)
+                    try await candidate.startService()
+                }
+            )
             httpsActive = true
         } catch {
             guard ticket == generation else { return }
             closeHTTPS()
             httpsNote = httpsError(error)
+            if retryLater && HTTPSRecovery.transient(error) {
+                scheduleRecovery(after: .seconds(10), lastAttempt: true)
+            }
+        }
+    }
+
+    // Serialize recovery with remote commands and explicit registration.
+    func reconnectHTTPS(preserveWarning: Bool = false, lastAttempt: Bool = false) {
+        guard connected, foreground, httpsSaved, !busy, !waitingForPIN else { return }
+        let ticket = generation
+        busy = true
+        Task {
+            guard ticket == generation else { return }
+            watchdog(seconds: 20)
+            await restoreHTTPS(ticket, retryLater: !lastAttempt)
+            guard ticket == generation else { return }
+            deadline?.cancel()
+            busy = false
+            if preserveWarning {
+                message = httpsActive ? "HTTPS復旧。直前の操作は再送していません" : "直前の操作は送達不明。ADBを使用中"
+            } else {
+                message = httpsActive ? "HTTPSに接続しました" : httpsNote + "。ADBを使用中"
+            }
+        }
+    }
+
+    private func scheduleRecovery(after delay: Duration, preserveWarning: Bool = false, lastAttempt: Bool = false) {
+        recoveryTask?.cancel()
+        let ticket = generation
+        recoveryTask = Task {
+            do { try await Task.sleep(for: delay) } catch { return }
+            for _ in 0..<20 {
+                guard ticket == generation, foreground, !httpsActive, httpsSaved, !waitingForPIN else { return }
+                if !busy {
+                    reconnectHTTPS(preserveWarning: preserveWarning, lastAttempt: lastAttempt)
+                    return
+                }
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            }
         }
     }
 
@@ -480,6 +544,7 @@ struct TVCandidate: Hashable {
         guard connected, !busy, defaults != nil, !httpsActive else { return }
         let ticket = generation
         busy = true
+        recoveryTask?.cancel()
         closeHTTPS()
         let candidate = HTTPSRemote(host: host)
         remote = candidate
@@ -487,11 +552,12 @@ struct TVCandidate: Hashable {
             guard generation == ticket else { return }
             defer { if generation == ticket { busy = false } }
             do {
+                nextServiceStart = .now + .seconds(60)
                 try await candidate.startService()
                 try await Task.sleep(for: .seconds(1))
                 guard generation == ticket else { return }
                 closeHTTPS()
-                await restoreHTTPS(ticket)
+                await restoreHTTPS(ticket, allowStart: false)
                 guard generation == ticket else { return }
                 message = httpsActive ? "HTTPSに接続しました" :
                     (httpsNote.isEmpty ? "接続メニューからHTTPSを登録してください" : httpsNote)
@@ -508,6 +574,7 @@ struct TVCandidate: Hashable {
         let ticket = generation
         busy = true
         if pin == nil {
+            recoveryTask?.cancel()
             closeHTTPS()
             remote = HTTPSRemote(host: host)
         }
@@ -549,6 +616,7 @@ struct TVCandidate: Hashable {
         guard !busy, connected else { return }
         do {
             try RemoteKeychain.forget(host)
+            recoveryTask?.cancel()
             closeHTTPS()
             httpsSaved = false
             httpsNote = ""
@@ -581,6 +649,7 @@ struct TVCandidate: Hashable {
     @Published private var directions: [(action: RemoteAction, expires: ContinuousClock.Instant)] = []
     private var directionHold: DirectionHold?
     @Published private(set) var heldDirection: RemoteAction?
+    private struct HTTPSDeliveryFailure: Error { let action: RemoteAction }
     private var pendingKey: RemoteAction?
     private var link: AdbConnection?
     private var generation = 0
@@ -600,6 +669,7 @@ struct TVCandidate: Hashable {
     func disconnect(_ error: LinkError? = nil) {
         guard connected || busy else { return }
         generation += 1
+        recoveryTask?.cancel()
         volume = nil
         sendingDirections = false
         directions.removeAll()
@@ -725,7 +795,17 @@ struct TVCandidate: Hashable {
                     // A release during validation/pacing cancelled an unsent key.
                     if directionHold?.ended == true { throw CancellationError() }
                     pendingKey = step
-                    try await remote.send(key, hold: directionHold)
+                    do {
+                        try await remote.send(key, hold: directionHold)
+                    } catch {
+                        guard ticket == generation else { throw CancellationError() }
+                        // Never replay this key or the queued taps after a failed POST.
+                        pendingKey = nil
+                        directions.removeAll()
+                        closeHTTPS()
+                        httpsNote = httpsError(error)
+                        throw HTTPSDeliveryFailure(action: step)
+                    }
                     guard ticket == generation else { throw CancellationError() }
                     nextHTTPSKey = .now + .milliseconds(100)
                     answer = Data()
@@ -908,6 +988,11 @@ struct TVCandidate: Hashable {
             if [.mute, .volumeUp, .volumeDown].contains(key) { volume = nil }
             if key.keyCommand != nil {
                 try await sendKeys(key, to: client, ticket: ticket)
+                if key == .sleep { recoveryTask?.cancel() }
+                if ticket == generation, key == .wake, httpsSaved {
+                    closeHTTPS()
+                    scheduleRecovery(after: .seconds(2))
+                }
                 return
             }
             let keys: [RemoteAction] = test ? [.app, .home, .right, .left] : [.app]
@@ -944,6 +1029,11 @@ struct TVCandidate: Hashable {
             }
         } catch {
             guard ticket == generation else {return}
+            if let failure = error as? HTTPSDeliveryFailure {
+                message = "「\(failure.action.label)」の送達不明。再送せず接続を確認します"
+                scheduleRecovery(after: .milliseconds(300), preserveWarning: true)
+                return
+            }
             if error is CancellationError, directionHold != nil, pendingKey == nil {
                 message = "長押しを送信前に取り消しました"
                 return
@@ -1245,6 +1335,10 @@ private struct RemotePanel: View {
                     .disabled(tv.busy)
                     if !tv.httpsNote.isEmpty { Text(tv.httpsNote) }
                     if !tv.httpsActive {
+                        if tv.httpsSaved {
+                            Button("HTTPSに再接続（PIN不要）") { tv.reconnectHTTPS() }
+                                .disabled(tv.busy)
+                        }
                         Button(tv.httpsSaved ? "HTTPSを再登録" : "HTTPSを登録") {
                             pin = ""
                             tv.registerHTTPS()

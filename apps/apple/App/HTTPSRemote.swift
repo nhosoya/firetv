@@ -151,6 +151,7 @@ final class HTTPSRemote {
               url.host == host else { throw HTTPSFailure.invalidResponse }
         var req = URLRequest(url: url)
         if edge { req.timeoutInterval = 1 }
+        if get { req.timeoutInterval = 1.5 }
         req.httpMethod = get ? "GET" : "POST"
         req.setValue("0987654321", forHTTPHeaderField: "X-Api-Key")
         req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
@@ -168,7 +169,7 @@ final class HTTPSRemote {
         }
     }
 
-    // Explicit only. DIAL may wake the TV. Never attach a token to plain HTTP.
+    // DIAL may wake the TV. Callers must confirm wakefulness or get explicit consent.
     func startService() async throws {
         guard let url = URL(string: "http://\(host):8009/apps/FireTVRemote"),
               url.host == host else { throw HTTPSFailure.invalidResponse }
@@ -307,6 +308,63 @@ extension RemoteAction {
         case .fastForward: .scan(.forward)
         case .launch(let app) where app.httpsPackage != nil: .launch(app)
         default: nil
+        }
+    }
+}
+
+// Recovery can only check status and start the service. It has no access to
+// key actions or PIN registration, even after ambiguous delivery.
+@MainActor
+struct HTTPSRecovery {
+    static func awake(_ data: Data) -> Bool {
+        String(decoding: data, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines) == "mWakefulness=Awake"
+    }
+
+    static func transient(_ error: Error) -> Bool {
+        guard let error = error as? URLError else { return false }
+        return [.cannotConnectToHost, .networkConnectionLost, .timedOut].contains(error.code)
+    }
+
+    // Require a fresh power reading just before DIAL. A status-only retry
+    // avoids starting an already responsive service after a stale connection.
+    static func restore(
+        current: () -> Bool,
+        check: () async throws -> Void,
+        mayStart: () async -> Bool,
+        start: () async throws -> Void,
+        pause: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    ) async throws {
+        func validate() throws {
+            try Task.checkCancellation()
+            guard current() else { throw CancellationError() }
+        }
+        func probe() async throws {
+            try validate()
+            try await check()
+            try validate()
+        }
+        do {
+            try await probe()
+            return
+        } catch where transient(error) {}
+        try await pause(.milliseconds(300))
+        do {
+            try await probe()
+            return
+        } catch where transient(error) {
+            try validate()
+            guard await mayStart() else { throw error }
+        }
+        try validate()
+        // A lost response doesn't tell us whether the service started.
+        do { try await start() } catch where transient(error) {}
+        try await pause(.milliseconds(600))
+        do {
+            try await probe()
+        } catch where transient(error) {
+            try await pause(.milliseconds(1400))
+            try await probe()
         }
     }
 }

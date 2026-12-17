@@ -126,6 +126,7 @@ private final class Stub: URLProtocol, @unchecked Sendable {
             "jp.happyon.android", "tv.abema", "com.disney.disneyplus", "com.amazon.firetv.youtube"
         ].map { "/v1/FireTV/app/" + $0 })
         try await holds(remote)
+        try await recovery()
         for value in ["expired", "malformed"] {
             let invalid = session(value)
             defer { invalid.close() }
@@ -136,6 +137,64 @@ private final class Stub: URLProtocol, @unchecked Sendable {
             } catch HTTPSFailure.invalidResponse where value == "malformed" {}
         }
         print("HTTPS remote tests passed")
+    }
+
+    @MainActor static func recovery() async throws {
+        let awake = "  mWakefulness=Awake\r\n"
+        precondition(HTTPSRecovery.awake(Data(awake.utf8)))
+        for state in ["", "Asleep", "Dreaming", "Dozing", "Awake extra", "Awake\nmWakefulness=Asleep"] {
+            precondition(!HTTPSRecovery.awake(Data("mWakefulness=\(state)".utf8)))
+        }
+
+        // Each scenario runs the same recovery logic as a real reconnect.
+        // No real credential, URLSession, clock delay or ADB connection.
+        func scenario(_ failures: [Error], power: String = awake,
+                      cancelAfterPower: Bool = false, loseStart: Bool = false,
+                      expected: [String], succeeds: Bool) async {
+            var calls = [String]()
+            var errors = failures[...]
+            var valid = true
+            do {
+                try await HTTPSRecovery.restore(
+                    current: { valid },
+                    check: {
+                        calls.append("check")
+                        if let error = errors.popFirst() { throw error }
+                    },
+                    mayStart: {
+                        calls.append("power")
+                        if cancelAfterPower { valid = false }
+                        return HTTPSRecovery.awake(Data(power.utf8))
+                    },
+                    start: {
+                        calls.append("start")
+                        if loseStart { throw URLError(.networkConnectionLost) }
+                    },
+                    pause: { _ in }
+                )
+                precondition(succeeds)
+            } catch { precondition(!succeeds) }
+            precondition(calls == expected, "unexpected recovery path: \(calls)")
+        }
+
+        let refused = URLError(.cannotConnectToHost)
+        let timeout = URLError(.timedOut)
+        let offline: [Error] = [refused, timeout]
+        let startup = ["check", "check", "power", "start"]
+        await scenario([], expected: ["check"], succeeds: true)
+        await scenario([URLError(.networkConnectionLost)], expected: ["check", "check"], succeeds: true)
+        await scenario(offline, expected: startup + ["check"], succeeds: true)
+        await scenario(offline + [refused], loseStart: true, expected: startup + ["check", "check"], succeeds: true)
+        await scenario(offline + offline, expected: startup + ["check", "check"], succeeds: false)
+        await scenario(offline, cancelAfterPower: true, expected: ["check", "check", "power"], succeeds: false)
+        for power in ["mWakefulness=Asleep", "", "mWakefulness=Dreaming"] {
+            await scenario(offline, power: power, expected: ["check", "check", "power"], succeeds: false)
+        }
+        for error in [HTTPSFailure.rejected, .certificate, .invalidResponse, .keychain] {
+            await scenario([error], expected: ["check"], succeeds: false)
+            await scenario([refused, error], expected: ["check", "check"], succeeds: false)
+        }
+        await scenario([URLError(.notConnectedToInternet)], expected: ["check"], succeeds: false)
     }
 
     @MainActor static func holds(_ remote: HTTPSRemote) async throws {
