@@ -14,7 +14,7 @@ import Security
             }
             .preferredColorScheme(.dark)
             #if os(macOS)
-            .frame(width:480,height:650)
+            .frame(minWidth: 720, idealWidth: 780, minHeight: 510, idealHeight: 550)
             #endif
         }
         #if os(macOS)
@@ -813,8 +813,8 @@ struct Control: View {
 private struct RemotePanel: View {
     @ObservedObject var tv: Television
     let send: (RemoteAction) -> Void
-    @State private var panel = Panel.basic
-    @State private var sidePanel = Panel.numbers
+    @State private var panel = Panel.numbers
+    @State private var showTools = false
     @State private var pendingColor: RemoteAction?
     @AppStorage("remoteFavoriteApp") private var favoriteApp = ""
     @StateObject private var guide = GuideStore()
@@ -837,41 +837,65 @@ private struct RemotePanel: View {
         GeometryReader { geometry in
             ScrollView {
                 let wide = tv.connected && geometry.size.width >= 660
+                let compact = !wide && geometry.size.height < 705
                 let layout = wide
-                    ? AnyLayout(HStackLayout(alignment: .center, spacing: 32))
-                    : AnyLayout(VStackLayout(spacing: 5))
+                    ? AnyLayout(HStackLayout(alignment: .center, spacing: 18))
+                    : AnyLayout(VStackLayout(spacing: 6))
                 layout {
                     VStack(spacing: 6) {
                         header
-                        Text(tv.message)
-                            .font(.callout)
-                            .foregroundStyle(tv.failed ? Color.orange : .secondary)
-                            .frame(maxWidth: .infinity, minHeight: tv.connected ? 21 : 44, alignment: .topLeading)
-                            .accessibilityIdentifier("remote.status")
-                        if tv.connected {
-                            if wide {
-                                panelPicker(wide: true)
-                                selectedKeys(sidePanel)
+                        if !tv.connected {
+                            Text(tv.message)
+                                .font(.callout)
+                                .foregroundStyle(tv.failed ? Color.orange : .secondary)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
+                                .accessibilityIdentifier("remote.status")
+                            connection
+                        } else if compact {
+                            HStack(spacing: 5) {
+                                ForEach(Panel.allCases, id: \.self) { item in
+                                    Button {
+                                        panel = item
+                                        showTools = true
+                                    } label: {
+                                        Text(item.rawValue).font(.subheadline.bold())
+                                            .frame(maxWidth: .infinity, minHeight: 44)
+                                            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
                         } else {
-                            connection
+                            tools
                         }
                     }
                     .frame(maxWidth: .infinity)
-                    if !wide { Spacer(minLength: 0) }
                     if tv.connected {
-                        keypad(wide: wide)
+                        if !wide { Spacer(minLength: 0) }
+                        fixedKeys(padWidth: min(208, geometry.size.width * (wide ? 0.26 : 0.55)))
                     }
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .frame(maxWidth: wide ? 880 : 440, minHeight: geometry.size.height, alignment: .top)
+                .frame(maxWidth: wide ? 880 : 440, minHeight: geometry.size.height, alignment: wide ? .center : .top)
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
         }
         .background(Color(red: 0.045, green: 0.08, blue: 0.13).ignoresSafeArea())
-        .tint(.mint)
+        .tint(tv.connected ? .white : .mint)
+        .sheet(isPresented: $showTools) {
+            VStack {
+                HStack {
+                    Text(tv.message).font(.caption).lineLimit(2)
+                    Spacer()
+                    Button("閉じる") { showTools = false }.frame(minHeight: 44)
+                }
+                tools
+            }
+            .padding()
+            .presentationDetents([.height(360), .large])
+        }
         .alert("付属リモコンで使う機能", isPresented: $showLimitations) {
             Button("閉じる") {}
         } message: {
@@ -901,8 +925,7 @@ private struct RemotePanel: View {
         }
         .onChange(of: tv.connected) { _, _ in
             showPower = false
-            panel = .basic
-            sidePanel = .numbers
+            showTools = false
             pendingColor = nil
             showVolume = false
             showGuide = false
@@ -914,30 +937,50 @@ private struct RemotePanel: View {
         }
     }
 
+    private var guideButton: some View {
+        Button {
+            if ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1" {
+                guide.isPreview = true
+            }
+            showGuide = true
+        } label: {
+            Label(tv.connected ? "放送中の番組" : "放送中", systemImage: "list.bullet.rectangle")
+                .font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.7)
+                .frame(maxWidth: tv.connected ? .infinity : nil, minHeight: 44)
+                .background(.white.opacity(tv.connected ? 0.095 : 0), in: RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .disabled(tv.busy)
+        .accessibilityHint("EPG.pwから東京の番組表を取得します")
+    }
+
     private var header: some View {
         HStack {
             VStack(alignment: .leading, spacing: 6) {
-                Label("Fire TV", systemImage: "tv").font(.title2.bold())
+                if tv.connected {
+                    Text(tv.message == "接続しました" ? "Fire TV" : tv.message)
+                        .font(.caption).lineLimit(2).minimumScaleFactor(0.8)
+                        .foregroundStyle(tv.failed ? Color.orange : .secondary)
+                        .accessibilityIdentifier("remote.status")
+                } else {
+                    Label("Fire TV", systemImage: "tv").font(.title2.bold())
+                }
                 HStack {
                     if tv.busy && !tv.connected { ProgressView().controlSize(.small).accessibilityHidden(true) }
                     Text(state).font(.subheadline.bold())
                 }
-                .foregroundStyle(tv.connected ? Color.mint : .secondary)
+                .foregroundStyle(tv.connected ? Color.white : .secondary)
             }
             Spacer()
-            Button {
-                if ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1" {
-                    guide.isPreview = true
-                }
-                showGuide = true
-            } label: {
-                Label("放送中", systemImage: "list.bullet.rectangle")
-                    .font(.subheadline.bold()).frame(minHeight: 44)
+            if tv.connected {
+                key(.input, "rectangle.on.rectangle").frame(width: 44)
+                key(.quickSettings, "gearshape").frame(width: 44)
+            } else {
+                guideButton
             }
-            .disabled(tv.busy)
-            .accessibilityHint("EPG.pwから東京の番組表を取得します")
             if tv.connected {
                 Menu {
+                    Text(tv.message)
                     if !tv.current.isEmpty { Text(tv.current) }
                     if !tv.focus.isEmpty { Text(tv.focus) }
                     Button { send(.app) } label: {
@@ -1070,19 +1113,31 @@ private struct RemotePanel: View {
     }
 
     private enum Panel: String, CaseIterable {
-        case basic = "基本", numbers = "選局", media = "再生", apps = "アプリ"
+        case numbers = "選局", media = "再生", apps = "アプリ", more = "その他"
     }
 
-    private func panelPicker(wide: Bool) -> some View {
-        Picker("操作パネル", selection: wide ? $sidePanel : $panel) {
-            ForEach(Panel.allCases.filter { !wide || $0 != .basic }, id: \.self) { item in
-                Text(item.rawValue).tag(item)
+    private var tools: some View {
+        VStack(spacing: 6) {
+            Picker("操作パネル", selection: $panel) {
+                ForEach(Panel.allCases, id: \.self) { item in
+                    Text(item.rawValue).tag(item)
+                }
             }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(minHeight: 36)
+            Group {
+                switch panel {
+                case .numbers: numberKeys
+                case .media: mediaKeys
+                case .apps: appKeys
+                case .more: moreKeys
+                }
+            }
+            .frame(minHeight: 191, alignment: .top)
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .controlSize(.large)
-        .frame(maxWidth: .infinity, minHeight: 36)
+        .padding(6)
+        .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 20))
     }
 
     private var colorKeys: some View {
@@ -1114,99 +1169,32 @@ private struct RemotePanel: View {
 
     private var numberKeys: some View {
         VStack(spacing: 5) {
-            HStack {
+            HStack(spacing: 5) {
                 key(.terrestrial)
                 key(.bs)
                 key(.cs)
                 key(.satellite4K)
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 5) {
-                ForEach(RemoteNumber.allCases, id: \.self) { n in
-                    key(.number(n))
-                }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 4), spacing: 5) {
+                ForEach(RemoteNumber.allCases, id: \.self) { key(.number($0)) }
             }
-            HStack {
-                key(.channelDown)
-                key(.mute, "speaker.slash.fill")
-                key(.channelUp)
-            }
-            colorKeys
-        }
-    }
-
-    private var navigationKeys: some View {
-        VStack(spacing: 5) {
-            HStack {
-                key(.guide)
-                key(.launch(.recordings))
-                key(.input)
-                key(.quickSettings, "gearshape")
-            }
-            Grid(horizontalSpacing: 8, verticalSpacing: 5) {
-                GridRow {
-                    key(.channelUp)
-                    key(.up, "chevron.up")
-                    key(.mute, "speaker.slash.fill")
-                }
-                GridRow {
-                    key(.left, "chevron.left")
-                    key(.select)
-                    key(.right, "chevron.right")
-                }
-                GridRow {
-                    key(.channelDown)
-                    key(.down, "chevron.down")
-                    key(.data)
-                }
-            }
-            HStack {
-                key(.back, "arrow.uturn.backward")
-                key(.home, "house.fill")
-                key(.menu, "line.3.horizontal")
-            }
-        }
-    }
-
-    private var transport: some View {
-        HStack {
-            key(.rewind, "backward.fill")
-            key(.playPause, "playpause.fill")
-            key(.stop, "stop.fill")
-            key(.fastForward, "forward.fill")
         }
     }
 
     private var mediaKeys: some View {
         VStack(spacing: 5) {
-            HStack {
-                key(.tv)
-                key(.launch(.recordings))
-                key(.speed13)
-                key(.skip30)
-            }
-            HStack {
-                key(.info)
-                key(.audio)
-                key(.captions)
-            }
-            colorKeys
-            HStack {
-                key(.rewind, "backward.fill")
-                key(.stop, "stop.fill")
-                key(.fastForward, "forward.fill")
-            }
+            HStack { key(.audio); key(.captions); key(.info) }
+            HStack { key(.skipBackward); key(.skipForward) }
             HStack {
                 key(.previous, "backward.end.fill")
                 key(.playPause, "playpause.fill")
                 key(.next, "forward.end.fill")
             }
             HStack {
-                key(.skipBackward)
-                key(.mute, "speaker.slash.fill")
-                key(.skipForward)
+                key(.rewind, "backward.fill")
+                key(.stop, "stop.fill")
+                key(.fastForward, "forward.fill")
             }
-            Text("1.3倍・30秒送りは録画再生専用です。時間戻し・送りはアプリによって秒数が異なります。")
-                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
@@ -1214,14 +1202,7 @@ private struct RemotePanel: View {
         VStack(spacing: 5) {
             HStack {
                 if let favorite = TVApp(rawValue: favoriteApp) {
-                    Button { send(.launch(favorite)) } label: {
-                        Label(favorite.target.name, systemImage: "star.fill")
-                            .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
-                            .background(.mint.opacity(0.13), in: RoundedRectangle(cornerRadius: 16))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(tv.busy)
-                    .accessibilityLabel("マイアプリ、\(favorite.target.name)")
+                    key(.launch(favorite), "star.fill", title: favorite.target.name)
                 }
                 Menu {
                     Picker("マイアプリ", selection: $favoriteApp) {
@@ -1234,94 +1215,128 @@ private struct RemotePanel: View {
                     Label(favoriteApp.isEmpty ? "マイアプリを登録" : "変更", systemImage: "star")
                         .frame(minHeight: 44)
                 }
-                .accessibilityLabel("この端末のマイアプリを選択")
             }
-            HStack {
-                key(.launch(.myviera))
-                key(.launch(.recordings))
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 3), spacing: 5) {
+                ForEach(TVApp.allCases.filter { $0 != .recordings }, id: \.self) { key(.launch($0)) }
             }
-            HStack { key(.launch(.primevideo)); key(.launch(.netflix)) }
-            HStack { key(.launch(.tver)); key(.launch(.unext)) }
-            HStack { key(.launch(.hulu)); key(.launch(.abema)) }
-            HStack { key(.launch(.disneyplus)); key(.launch(.youtube)) }
-            Text("マイアプリはこの端末に保存されます。テレビ側の登録は変わりません。")
-                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
-    @ViewBuilder private func selectedKeys(_ item: Panel) -> some View {
-        switch item {
-        case .basic: navigationKeys
-        case .numbers: numberKeys
-        case .media: mediaKeys
-        case .apps: appKeys
-        }
-    }
-
-    private func keypad(wide: Bool) -> some View {
+    private var moreKeys: some View {
         VStack(spacing: 5) {
-            if wide {
-                navigationKeys
-                transport
-            } else {
-                panelPicker(wide: false)
-                VStack(spacing: 5) {
-                    selectedKeys(panel)
-                    if panel == .basic { transport }
-                }
-                .frame(minHeight: 338, alignment: .top)
-            }
-            HStack {
-                key(.volumeDown, "speaker.minus.fill")
-                Button {
-                    showVolume = true
-                    send(.volume(nil))
-                } label: {
-                    Label("音量", systemImage: "slider.horizontal.3")
-                        .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .disabled(tv.busy)
+            HStack { key(.input); key(.quickSettings) }
+            HStack { key(.tv); key(.data) }
+            HStack { key(.info); key(.audio); key(.captions) }
+            HStack { key(.menu); key(.mute) }
+        }
+    }
+
+    private var volumeKey: some View {
+        Button {
+            showVolume = true
+            send(.volume(nil))
+        } label: {
+            Text("音量指定").font(.footnote.bold()).lineLimit(1).minimumScaleFactor(0.7)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .disabled(tv.busy)
+    }
+
+    private func fixedKeys(padWidth: CGFloat) -> some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                key(.guide, "calendar", title: "番組表")
+                guideButton
                 if shortcut >= 0 {
                     Button { send(.volume(shortcut)) } label: {
-                        Text("★ \(shortcut)").bold().frame(maxWidth: .infinity, minHeight: 44)
-                            .background(.mint.opacity(0.13), in: RoundedRectangle(cornerRadius: 18))
+                        Text("★ \(shortcut)").bold().frame(width: 56, height: 44)
+                            .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
                     }
+                    .buttonStyle(.plain)
                     .disabled(tv.busy)
                     .accessibilityLabel("音量を\(shortcut)に設定")
                 }
-                key(.volumeUp, "speaker.plus.fill")
+            }
+            HStack(spacing: 6) {
+                key(.terrestrial, "tv", title: "テレビ", stacked: true)
+                key(.launch(.recordings), "list.bullet.rectangle", title: "録画一覧", stacked: true)
+                key(.launch(.youtube), "play.rectangle.fill", title: "YouTube", stacked: true)
+                key(.launch(.netflix), "film", title: "Netflix", stacked: true)
+            }
+            colorKeys
+            HStack(spacing: 6) {
+                VStack(spacing: 5) {
+                    padKey(.volumeUp, "speaker.plus.fill")
+                    padKey(.volumeDown, "speaker.minus.fill")
+                    volumeKey
+                }
+                VStack(spacing: 5) {
+                    HStack(spacing: 5) {
+                        padKey(.previous, "backward.end.fill")
+                        padKey(.up, "chevron.up")
+                        padKey(.next, "forward.end.fill")
+                    }
+                    HStack(spacing: 5) {
+                        padKey(.left, "chevron.left")
+                        padKey(.select)
+                        padKey(.right, "chevron.right")
+                    }
+                    HStack(spacing: 5) {
+                        padKey(.speed13, title: "1.3倍")
+                        padKey(.down, "chevron.down")
+                        padKey(.skip30, title: "+30秒")
+                    }
+                }
+                .frame(width: padWidth)
+                VStack(spacing: 5) {
+                    padKey(.channelUp, title: "CH＋")
+                    padKey(.channelDown, title: "CH−")
+                    padKey(.mute, "speaker.slash.fill")
+                }
+            }
+            HStack(spacing: 6) {
+                key(.back, "arrow.uturn.backward", title: "戻る")
+                key(.home, "house.fill", title: "ホーム")
+                key(.menu, "line.3.horizontal", title: "メニュー")
             }
         }
-        .frame(maxWidth: 396)
     }
 
-    private func key(_ action: RemoteAction, _ icon: String? = nil) -> some View {
+    private func padKey(_ action: RemoteAction, _ icon: String? = nil, title: String? = nil) -> some View {
+        key(action, icon, title: title, height: 52)
+    }
+
+    private func key(_ action: RemoteAction, _ icon: String? = nil, title: String? = nil,
+                     stacked: Bool = false, height: CGFloat = 44) -> some View {
         let primary = action.isDirection || action == .select
-        return Button {
-            send(action)
-        } label: {
-            Group {
+        let label = title ?? action.label
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: 3)) : AnyLayout(HStackLayout(spacing: 4))
+        return Button { send(action) } label: {
+            layout {
                 if let icon {
-                    Image(systemName: icon).font(.title2.bold())
-                } else {
+                    Image(systemName: icon).font(title == nil ? .title3.bold() : .body)
+                }
+                if icon == nil || title != nil {
                     if case .number = action {
-                        Text(action.label).font(.title2.bold().monospacedDigit())
+                        Text(label).font(.title3.bold().monospacedDigit())
                     } else {
-                        Text(action.label).font(primary ? .title3.bold() : .subheadline.bold())
-                            .minimumScaleFactor(0.8)
+                        Text(label).font(action == .select ? .headline : .subheadline.bold())
                     }
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: primary ? 52 : 44)
+            .lineLimit(1)
+            .minimumScaleFactor(0.65)
+            .frame(maxWidth: .infinity, minHeight: stacked ? 54 : height)
             .foregroundStyle(action == .select ? Color.black : .white)
-            .background(action == .select ? Color.mint : .white.opacity(primary ? 0.17 : 0.085),
-                        in: RoundedRectangle(cornerRadius: 18))
+            .background(.white.opacity(action == .select ? 1 : (primary ? 0.19 : 0.095)),
+                        in: RoundedRectangle(cornerRadius: action == .select ? 26 : 14))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!tv.canSend(action))
-        .opacity(tv.canSend(action) ? 1 : 0.6)
-        .accessibilityLabel(action.label)
+        .accessibilityLabel(action == .terrestrial && stacked ? "テレビ、地デジ" : action.label)
         .accessibilityIdentifier("remote.\(action.rawValue)")
         .accessibilityHint(action == .select ? "テレビで選択先を確認してから実行してください" : "")
     }
