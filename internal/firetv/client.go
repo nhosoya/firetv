@@ -32,6 +32,8 @@ var apps = map[string]string{
 	"youtube":    youtubePackage + "/dev.cobalt.app.MainActivity",
 	"netflix":    "com.netflix.ninja/.MainActivity",
 	"primevideo": "com.amazon.firebat/com.amazon.pyrocore.IgnitionActivity",
+	"unext":      "jp.unext.fire.player/jp.co.unext.app.MainActivity",
+	"disneyplus": "com.disney.disneyplus/com.bamtechmedia.dominguez.main.MainActivity",
 	"tver":       "jp.co.tver.tvapp/.tver.ui.splash.TVerSplashActivity",
 	"hulu":       "jp.happyon.android/.HomeActivity",
 	"abema":      "tv.abema/.components.activity.LauncherActivity",

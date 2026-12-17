@@ -8,6 +8,7 @@ import (
 )
 
 var panasonicApps = map[string]string{
+	"myviera":    "com.panasonic.dtv.market.myviera/.MainActivity",
 	"recordings": "com.panasonic.dtv.recordinglist/.RecordingListActivity",
 	"live":       "com.panasonic.dtv.livetv/.MainActivity",
 }

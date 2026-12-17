@@ -38,7 +38,7 @@
 | blue / red / green / yellow | 画面に応じたカラーキー。操作先を確認する |
 | play_pause / stop / rewind / fast_forward | 再生一時停止切換・停止・早戻し・早送り |
 | previous / next / skip_backward / skip_forward | 前後の項目・時間スキップ。秒数はアプリ依存 |
-| launch ALIAS | youtube、netflix、primevideo、tver、hulu、abema、silk、nordvpn、recordings、live のいずれかを起動 |
+| launch ALIAS | youtube、netflix、primevideo、tver、unext、disneyplus、myviera、hulu、abema、silk、nordvpn、recordings、live のいずれかを起動 |
 | resolve SERVICE:ID | 指定URLをアプリで開けるか、端末の登録情報を問い合わせる。アプリは起動しない |
 | open SERVICE:ID | リンクの処理先を確認し、対象アプリにVIEW Intentを送る。再生が始まる場合がある |
 | search '検索語' | YouTube検索URIの試行。プロフィール選択以降は未検証 |

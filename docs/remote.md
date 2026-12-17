@@ -25,7 +25,7 @@ ADB欄の数字は `adb -s <target> shell input keyevent <数字>` の末尾。�
 | 9 | 番組表 | `guide` | 172 | コマンド送信のみ確認済み。表示は未確認、内容取得は未解決 |
 | 10・12 | 音声認識、マイク、ランプ | — | — | 非対応。音声の取り込みは行わない |
 | 11 | 戻る | `back` | 4 | 未検証 |
-| 13 | マイビエラ | — | — | メーカー固有・非対応 |
+| 13 | マイビエラ | `launch myviera` | `am start -n` | メーカー固有。ADBで前面への起動を確認 |
 | 14 | 入力切換 | `input` | 178 | 未検証 |
 | 15 | 音声切換 | `audio_track` | 222 | 未検証。放送の二か国語切換と一致するか不明 |
 | 16 | 音量上下 | `volume_up` / `volume_down` | 24 / 25 | 未検証 |
@@ -40,7 +40,7 @@ ADB欄の数字は `adb -s <target> shell input keyevent <数字>` の末尾。�
 | 23 | 1.3倍 / 30秒送り | — | — | メーカー固有・非対応。固定倍率や秒数は保証できない |
 | 24 | Netflix / YouTube | `launch netflix` / `launch youtube` | `am start -n` と下記の別名 | Netflix直接起動は実機確認済み。YouTube Kidsの操作は確認済み、起動先は環境依存 |
 | 24 | Prime Video、TVer、Hulu、ABEMA | `launch primevideo` / `launch tver` / `launch hulu` / `launch abema` | `am start -n` | 実機でActivity起動確認済み。サービスの利用可否は別 |
-| 24 | U-NEXT、Disney+ | — | — | 現行CLIの起動別名なし |
+| 24 | U-NEXT、Disney+ | `launch unext` / `launch disneyplus` | `am start -n` | 起動先の解決を確認。起動は未検証 |
 
 ## 専用ボタン以外の操作
 
