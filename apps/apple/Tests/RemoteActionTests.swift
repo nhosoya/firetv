@@ -16,7 +16,9 @@ import FireTVCore
         precondition(RemoteAction.chapterNext.keyCommand == "input keyevent KEYCODE_MEDIA_NEXT_CHAPTER")
         precondition(RemoteAction.previous.keyCommand == "input keyevent 88")
         precondition(RemoteAction.next.keyCommand == "input keyevent 87")
-        let keys: [RemoteAction] = [.chapterPrev, .chapterNext,
+        let keys: [RemoteAction] = [.up, .down, .left, .right, .select, .home, .menu, .back,
+                                    .volumeUp, .volumeDown, .mute, .playPause, .stop, .rewind, .fastForward,
+                                    .chapterPrev, .chapterNext,
                                     .satellite4K, .quickSettings, .speed13, .skip30,
                                     .guide, .blue, .red, .green, .yellow, .input, .data,
                                     .previous, .next, .skipBackward, .skipForward]

@@ -351,6 +351,7 @@ struct TVCandidate: Hashable {
     }
 
     func sceneChanged(_ phase: ScenePhase) {
+        if phase != .active { directionHold?.end() }
         // Ignore transient inactive phases such as Control Center.
         guard phase != .inactive, phase != lastPhase else { return }
         lastPhase = phase
@@ -578,6 +579,8 @@ struct TVCandidate: Hashable {
     @Published var volume: StreamVolume?
     @Published private(set) var sendingDirections = false
     @Published private var directions: [(action: RemoteAction, expires: ContinuousClock.Instant)] = []
+    private var directionHold: DirectionHold?
+    @Published private(set) var heldDirection: RemoteAction?
     private var pendingKey: RemoteAction?
     private var link: AdbConnection?
     private var generation = 0
@@ -602,6 +605,9 @@ struct TVCandidate: Hashable {
         directions.removeAll()
         deadline?.cancel()
         if let old = link {Task {await old.close()}}
+        directionHold?.end()
+        directionHold = nil
+        heldDirection = nil
         closeHTTPS()
         link = nil
         connected = false
@@ -713,11 +719,13 @@ struct TVCandidate: Hashable {
                     throw LinkError.command
                 }
                 if case .tune(let show) = step, !show.live(at: .now) { throw LinkError.expired }
-                if httpsActive, let remote, let key = step.httpsKey {
+                if httpsActive, let remote, let key = step.httpsCommand {
                     try await Task.sleep(until: nextHTTPSKey, clock: .continuous)
                     guard ticket == generation else { throw CancellationError() }
+                    // A release during validation/pacing cancelled an unsent key.
+                    if directionHold?.ended == true { throw CancellationError() }
                     pendingKey = step
-                    try await remote.send(key)
+                    try await remote.send(key, hold: directionHold)
                     guard ticket == generation else { throw CancellationError() }
                     nextHTTPSKey = .now + .milliseconds(100)
                     answer = Data()
@@ -748,6 +756,15 @@ struct TVCandidate: Hashable {
         return !busy || (sendingDirections && action.isDirection && directions.count < 4)
     }
 
+    func beginHold(_ action: RemoteAction) -> DirectionHold? {
+        guard active, httpsActive, action.isDirection, !busy, canSend(action) else { return nil }
+        let hold = DirectionHold()
+        directionHold = hold
+        heldDirection = action
+        submit(action)
+        return hold
+    }
+
     // Reserve the first tap synchronously so rapid taps cannot race to start two jobs.
     func submit(_ action: RemoteAction) {
         guard canSend(action) else { return }
@@ -764,7 +781,7 @@ struct TVCandidate: Hashable {
             return
         }
         busy = true
-        sendingDirections = action.isDirection
+        sendingDirections = action.isDirection && directionHold == nil
         let ticket = generation
         Task {
             guard ticket == generation else { return }
@@ -801,6 +818,8 @@ struct TVCandidate: Hashable {
         let ticket = generation
         defer {
             if ticket == generation {
+                directionHold = nil
+                heldDirection = nil
                 busy = false
                 sendingDirections = false
                 deadline?.cancel()
@@ -925,6 +944,10 @@ struct TVCandidate: Hashable {
             }
         } catch {
             guard ticket == generation else {return}
+            if error is CancellationError, directionHold != nil, pendingKey == nil {
+                message = "長押しを送信前に取り消しました"
+                return
+            }
             if case LinkError.expired = error {
                 message = LinkError.expired.localizedDescription
                 return
@@ -1575,8 +1598,12 @@ private struct RemotePanel: View {
         }
     }
 
-    private func padKey(_ action: RemoteAction, _ icon: String? = nil, title: String? = nil) -> some View {
-        key(action, icon, title: title, height: 52)
+    @ViewBuilder private func padKey(_ action: RemoteAction, _ icon: String? = nil, title: String? = nil) -> some View {
+        if action.isDirection, tv.httpsActive, let icon {
+            DirectionButton(tv: tv, action: action, icon: icon) { send(action) }
+        } else {
+            key(action, icon, title: title, height: 52)
+        }
     }
 
     private func key(_ action: RemoteAction, _ icon: String? = nil, title: String? = nil,
@@ -1610,6 +1637,64 @@ private struct RemotePanel: View {
         .accessibilityLabel(action == .terrestrial && stacked ? "テレビ、地デジ" : action.label)
         .accessibilityIdentifier("remote.\(action.rawValue)")
         .accessibilityHint(action == .select ? "テレビで選択先を確認してから実行してください" : "")
+    }
+}
+
+// Observe the native button press so taps, keyboard activation and VoiceOver
+// retain the same action. A recognized hold consumes the release-time tap.
+private struct DirectionButton: View {
+    @ObservedObject var tv: Television
+    let action: RemoteAction
+    let icon: String
+    let tap: () -> Void
+    @State private var timer: Task<Void, Never>?
+    @State private var hold: DirectionHold?
+    @Environment(\.scenePhase) private var phase
+
+    private struct PressStyle: ButtonStyle {
+        let changed: (Bool) -> Void
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .opacity(configuration.isPressed ? 0.55 : 1)
+                .onChange(of: configuration.isPressed) { _, pressed in changed(pressed) }
+        }
+    }
+
+    private func finish() {
+        timer?.cancel()
+        timer = nil
+        hold?.end()
+    }
+
+    var body: some View {
+        Button {
+            timer?.cancel()
+            if hold == nil { tap() } else { hold?.end() }
+        } label: {
+            Image(systemName: icon)
+                .font(.title3.bold())
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .foregroundStyle(.white)
+                .background(.white.opacity(0.19), in: RoundedRectangle(cornerRadius: 14))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle { pressed in
+            finish()
+            guard pressed else { return }
+            hold = nil
+            timer = Task {
+                do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+                hold = tv.beginHold(action)
+            }
+        })
+        .disabled(tv.heldDirection != action && !tv.canSend(action))
+        .onChange(of: phase) { _, phase in
+            if phase != .active { finish() }
+        }
+        .onDisappear { finish() }
+        .accessibilityLabel(action.label)
+        .accessibilityIdentifier("remote.\(action.rawValue)")
+        .accessibilityHint("長押しすると最大2秒間、連続で移動します")
     }
 }
 

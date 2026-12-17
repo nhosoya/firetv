@@ -2,6 +2,51 @@
 import Foundation
 
 private final class Stub: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var posts: [String] = []
+    static func waitForDown() async throws {
+        let deadline = ContinuousClock.now + .seconds(1)
+        while !lock.withLock({ posts.last?.hasSuffix(":keyDown") == true }) {
+            precondition(ContinuousClock.now < deadline, "missing keyDown")
+            try await Task.sleep(for: .milliseconds(1))
+        }
+    }
+
+    static func drain() -> [String] {
+        lock.withLock {
+            defer { posts.removeAll() }
+            return posts
+        }
+    }
+
+    private func checkPost(_ url: URL) {
+        precondition(url.scheme == "https" && url.port == 8080 && request.httpMethod == "POST")
+        precondition(request.value(forHTTPHeaderField: "Content-Type") == "application/json; charset=utf-8")
+        var data = request.httpBody ?? Data()
+        if let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var buffer = [UInt8](repeating: 0, count: 512)
+            while true {
+                let n = stream.read(&buffer, maxLength: buffer.count)
+                precondition(n >= 0)
+                if n == 0 { break }
+                data.append(contentsOf: buffer.prefix(n))
+            }
+        }
+        var record = url.path + (url.query.map { "?" + $0 } ?? "")
+        if !data.isEmpty {
+            let payload = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+            if url.path == "/v1/media" {
+                precondition(payload["keyAction"] as? [String: String] == ["keyActionType": "keyDownUp"])
+                record += ":" + (payload["direction"] as! String)
+            } else {
+                record += ":" + (payload["keyActionType"] as! String)
+            }
+        }
+        Self.lock.withLock { Self.posts.append(record) }
+    }
+
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -20,11 +65,10 @@ private final class Stub: URLProtocol, @unchecked Sendable {
             if token == "expired" { code = 403 }
             else if token == "valid" { body = #"{"osVersion":"test"}"# }
             else { precondition(token == "malformed") }
-        case "/v1/FireTV":
-            precondition(token == "valid" && url.scheme == "https" && request.httpMethod == "POST")
-            precondition(url.query == "action=dpad_left" || url.query == "action=dpad_right")
+        default:
+            precondition(token == "valid")
+            checkPost(url)
             if url.query == "action=dpad_left" { code = 500 }
-        default: fatalError("unexpected request")
         }
         let response = HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -35,11 +79,13 @@ private final class Stub: URLProtocol, @unchecked Sendable {
 
 @main enum HTTPSRemoteTests {
     @MainActor static func main() async throws {
-        let allowed: [RemoteAction] = [.up, .down, .left, .right, .select, .back, .home, .menu]
-        precondition(allowed.compactMap(\.httpsKey) == HTTPSRemote.Key.allCases)
-        let adb: [RemoteAction] = [.wake, .sleep, .mute, .volumeUp, .volumeDown, .volume(1), .app,
-                                   .number(.one), .guide, .speed13, .input, .launch(.youtube), .blue]
-        precondition(adb.allSatisfy { $0.httpsKey == nil })
+        let allowed: [RemoteAction] = [.up, .down, .left, .right, .select, .back, .home, .menu,
+                                       .volumeUp, .volumeDown, .mute]
+        precondition(allowed.compactMap(\.httpsCommand) == HTTPSRemote.Key.allCases.map(HTTPSRemote.Command.key))
+        let adb: [RemoteAction] = [.wake, .sleep, .stop, .volume(nil), .volume(1), .app,
+                                   .number(.one), .guide, .speed13, .input, .launch(.recordings),
+                                   .launch(.myviera), .skip30, .chapterPrev, .blue]
+        precondition(adb.allSatisfy { $0.httpsCommand == nil })
         precondition(HTTPSRemote.validPIN("0123"))
         for bad in ["", " 123", "12345", "１２３４", "12a3"] {
             precondition(!HTTPSRemote.validPIN(bad))
@@ -60,11 +106,26 @@ private final class Stub: URLProtocol, @unchecked Sendable {
         defer { remote.close() }
         try await remote.startService()
         try await remote.check()
-        try await remote.send(.right)
+        try await remote.send(.key(.right))
         do {
-            try await remote.send(.left)
+            try await remote.send(.key(.left))
             fatalError("accepted HTTP error")
         } catch HTTPSFailure.invalidResponse {}
+        precondition(Stub.drain() == ["/v1/FireTV?action=dpad_right", "/v1/FireTV?action=dpad_left"])
+        let taps: [RemoteAction] = [.volumeUp, .volumeDown, .mute, .playPause, .rewind, .fastForward]
+        for action in taps { try await remote.send(action.httpsCommand!) }
+        precondition(Stub.drain() == [
+            "/v1/FireTV?action=volume_up", "/v1/FireTV?action=volume_down", "/v1/FireTV?action=mute",
+            "/v1/media?action=play", "/v1/media?action=scan:back", "/v1/media?action=scan:forward"
+        ])
+        for app in TVApp.allCases {
+            if let cmd = RemoteAction.launch(app).httpsCommand { try await remote.send(cmd) }
+        }
+        precondition(Stub.drain() == [
+            "com.amazon.firebat", "com.netflix.ninja", "jp.co.tver.tvapp", "jp.unext.fire.player",
+            "jp.happyon.android", "tv.abema", "com.disney.disneyplus", "com.amazon.firetv.youtube"
+        ].map { "/v1/FireTV/app/" + $0 })
+        try await holds(remote)
         for value in ["expired", "malformed"] {
             let invalid = session(value)
             defer { invalid.close() }
@@ -75,5 +136,47 @@ private final class Stub: URLProtocol, @unchecked Sendable {
             } catch HTTPSFailure.invalidResponse where value == "malformed" {}
         }
         print("HTTPS remote tests passed")
+    }
+
+    @MainActor static func holds(_ remote: HTTPSRemote) async throws {
+        let pair = ["/v1/FireTV?action=dpad_right:keyDown", "/v1/FireTV?action=dpad_right:keyUp"]
+        for command in [HTTPSRemote.Command.key(.volumeUp), .key(.select), .playPause, .launch(.youtube)] {
+            do {
+                try await remote.send(command, hold: DirectionHold())
+                fatalError("unsafe hold")
+            } catch HTTPSFailure.invalidResponse {}
+        }
+        precondition(Stub.drain().isEmpty)
+        let hold = DirectionHold()
+        let task = Task { try await remote.send(.key(.right), hold: hold) }
+        try await Stub.waitForDown()
+        hold.end()
+        hold.end()
+        try await task.value
+        precondition(Stub.drain() == pair)
+        do {
+            try await remote.send(.key(.left), hold: DirectionHold())
+            fatalError("failed keyDown accepted")
+        } catch HTTPSFailure.invalidResponse {}
+        precondition(Stub.drain() == pair.map { $0.replacingOccurrences(of: "right", with: "left") })
+        var edges: [String] = []
+        try await DirectionHold().run(limit: .milliseconds(5)) { edges.append($0) }
+        precondition(edges == ["keyDown", "keyUp"])
+        let early = DirectionHold()
+        early.end()
+        do {
+            try await early.run { _ in fatalError("sent after cancellation") }
+            fatalError("expected cancellation")
+        } catch is CancellationError {}
+        let cancelled = Task { try await remote.send(.key(.right), hold: DirectionHold()) }
+        try await Stub.waitForDown()
+        cancelled.cancel()
+        _ = await cancelled.result
+        precondition(Stub.drain() == pair)
+        let closing = Task { try await remote.send(.key(.right), hold: DirectionHold()) }
+        try await Stub.waitForDown()
+        remote.close()
+        try await closing.value
+        precondition(Stub.drain() == pair)
     }
 }
