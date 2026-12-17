@@ -357,6 +357,7 @@ struct TVCandidate: Hashable {
         if phase == .background {
             stopSearch()
             candidates = []
+            if waitingForPIN { cancelPIN() }
             if pendingKey != nil || failed { paused = true }
             if busy {
                 // Cancel outstanding work and discard queued taps before suspension.
@@ -432,9 +433,132 @@ struct TVCandidate: Hashable {
         defaults.set(history, forKey: Self.historyKey)
     }
 
+    @Published private(set) var httpsActive = false
+    @Published private(set) var httpsSaved = false
+    @Published private(set) var httpsNote = ""
+    @Published var waitingForPIN = false
+    private var remote: HTTPSRemote?
+    private var nextHTTPSKey = ContinuousClock.now
+
+    private func closeHTTPS() {
+        remote?.close()
+        remote = nil
+        httpsActive = false
+        waitingForPIN = false
+    }
+
+    private func httpsError(_ error: Error) -> String {
+        switch error {
+        case HTTPSFailure.certificate: "証明書が変わりました。テレビを確認してください"
+        case HTTPSFailure.keychain: "キーチェーンを開けません"
+        case HTTPSFailure.rejected: "HTTPS認証が拒否されました。再登録してください"
+        default: "HTTPSに接続できません"
+        }
+    }
+
+    private func restoreHTTPS(_ ticket: Int) async {
+        guard defaults != nil, ticket == generation else { return }
+        httpsNote = ""
+        httpsSaved = false
+        do {
+            guard let saved = try RemoteKeychain.load(host) else { return }
+            httpsSaved = true
+            let candidate = HTTPSRemote(host: host, saved: saved)
+            remote = candidate
+            try await candidate.check()
+            guard ticket == generation else { return }
+            httpsActive = true
+        } catch {
+            guard ticket == generation else { return }
+            closeHTTPS()
+            httpsNote = httpsError(error)
+        }
+    }
+
+    func startHTTPSService() {
+        guard connected, !busy, defaults != nil, !httpsActive else { return }
+        let ticket = generation
+        busy = true
+        closeHTTPS()
+        let candidate = HTTPSRemote(host: host)
+        remote = candidate
+        Task {
+            guard generation == ticket else { return }
+            defer { if generation == ticket { busy = false } }
+            do {
+                try await candidate.startService()
+                try await Task.sleep(for: .seconds(1))
+                guard generation == ticket else { return }
+                closeHTTPS()
+                await restoreHTTPS(ticket)
+                guard generation == ticket else { return }
+                message = httpsActive ? "HTTPSに接続しました" :
+                    (httpsNote.isEmpty ? "接続メニューからHTTPSを登録してください" : httpsNote)
+            } catch {
+                guard generation == ticket else { return }
+                closeHTTPS()
+                message = "リモコンサービスを起動できません"
+            }
+        }
+    }
+
+    func registerHTTPS(pin: String? = nil) {
+        guard connected, !busy, defaults != nil, !httpsActive else { return }
+        let ticket = generation
+        busy = true
+        if pin == nil {
+            closeHTTPS()
+            remote = HTTPSRemote(host: host)
+        }
+        Task {
+            guard generation == ticket else { return }
+            guard let candidate = remote else { busy = false; return }
+            defer { if generation == ticket { busy = false } }
+            do {
+                if let pin {
+                    let saved = try await candidate.verify(pin)
+                    guard generation == ticket else { return }
+                    try RemoteKeychain.save(saved, for: candidate.host)
+                    httpsSaved = true
+                    httpsActive = true
+                    httpsNote = ""
+                    message = "HTTPSを登録しました"
+                } else {
+                    message = "テレビにPINを表示しています"
+                    try await candidate.displayPIN()
+                    guard generation == ticket else { return }
+                    waitingForPIN = true
+                    message = "テレビのPINを入力してください"
+                }
+            } catch {
+                guard generation == ticket else { return }
+                closeHTTPS()
+                httpsNote = httpsError(error)
+                message = httpsNote
+            }
+        }
+    }
+
+    func cancelPIN() {
+        closeHTTPS()
+        message = "登録を中止しました"
+    }
+
+    func forgetHTTPS() {
+        guard !busy, connected else { return }
+        do {
+            try RemoteKeychain.forget(host)
+            closeHTTPS()
+            httpsSaved = false
+            httpsNote = ""
+            message = "この端末のHTTPS登録を解除しました"
+        } catch { message = httpsError(error) }
+    }
+
     func forgetIdentity() {
         guard !connected, !busy, defaults != nil else { return }
         do {
+            try RemoteKeychain.forget()
             try RemoteIdentity.forget()
             automatic = false
             clearHistory()
@@ -478,6 +602,7 @@ struct TVCandidate: Hashable {
         directions.removeAll()
         deadline?.cancel()
         if let old = link {Task {await old.close()}}
+        closeHTTPS()
         link = nil
         connected = false
         busy = false
@@ -588,8 +713,18 @@ struct TVCandidate: Hashable {
                     throw LinkError.command
                 }
                 if case .tune(let show) = step, !show.live(at: .now) { throw LinkError.expired }
-                pendingKey = step
-                answer = try await read(client, command)
+                if httpsActive, let remote, let key = step.httpsKey {
+                    try await Task.sleep(until: nextHTTPSKey, clock: .continuous)
+                    guard ticket == generation else { throw CancellationError() }
+                    pendingKey = step
+                    try await remote.send(key)
+                    guard ticket == generation else { throw CancellationError() }
+                    nextHTTPSKey = .now + .milliseconds(100)
+                    answer = Data()
+                } else {
+                    pendingKey = step
+                    answer = try await read(client, command)
+                }
             }
             guard ticket == generation else {throw CancellationError()}
             let accepted = answer.withUnsafeMutableBytes {FTReply(job,serial,$0.baseAddress,Int32($0.count))}
@@ -684,7 +819,11 @@ struct TVCandidate: Hashable {
                 guard try await client.connect(timeout:160),ticket == generation else {throw LinkError.connection}
                 let data = try await read(client,"getprop ro.product.model")
                 guard ticket == generation, String(decoding:data,as:UTF8.self).trimmingCharacters(in:.whitespacesAndNewlines) == "AFTTOR001" else {throw LinkError.model}
-                if !test { rememberHost() }
+                if !test {
+                    rememberHost()
+                    await restoreHTTPS(ticket)
+                    guard ticket == generation else { return }
+                }
                 connected = true
                 fingerprint = ""
                 report("機種を確認しました")
@@ -782,7 +921,7 @@ struct TVCandidate: Hashable {
             if test {
                 report("実機テスト完了")
             } else {
-                message = key == .connect ? "接続しました" : "前面アプリ：\(current)"
+                message = key == .connect ? (httpsNote.isEmpty ? "接続しました" : httpsNote + "。ADBを使用中") : "前面アプリ：\(current)"
             }
         } catch {
             guard ticket == generation else {return}
@@ -823,13 +962,14 @@ private struct RemotePanel: View {
     @State private var showPower = false
     @State private var showLimitations = false
     @Environment(\.scenePhase) private var phase
+    @State private var pin = ""
     @State private var confirmForget = false
     @AppStorage("volumeShortcut") private var shortcut = -1
     @FocusState private var editing: Bool
 
     private var state: String {
         if tv.failed { return "エラー・未接続" }
-        if tv.connected { return "接続済み" }
+        if tv.connected { return tv.httpsActive ? "接続済み · HTTPS" : "接続済み · ADB" }
         return tv.busy ? "接続中" : "未接続"
     }
 
@@ -987,6 +1127,20 @@ private struct RemotePanel: View {
             .padding()
             .presentationDetents([.height(390), .large])
         }
+        .alert("テレビの4桁のPIN", isPresented: $tv.waitingForPIN) {
+            TextField("PIN", text: $pin)
+                #if os(iOS)
+                .keyboardType(.numberPad)
+                #endif
+            Button("登録") {
+                tv.registerHTTPS(pin: pin)
+                pin = ""
+            }
+            .disabled(!HTTPSRemote.validPIN(pin))
+            Button("キャンセル", role: .cancel) { pin = ""; tv.cancelPIN() }
+        } message: {
+            Text("Tviaの登録番号を確認してください。次回からこの端末のキーチェーンを使います。")
+        }
         .alert("付属リモコンで使う機能", isPresented: $showLimitations) {
             Button("閉じる") {}
         } message: {
@@ -998,10 +1152,12 @@ private struct RemotePanel: View {
         }
         .onChange(of: phase) { _, state in
             if state == .background {
+                pin = ""
                 showPower = false
             }
         }
         .onChange(of: tv.connected) { _, _ in
+            pin = ""
             showPower = false
             showTools = false
             showVolume = false
@@ -1064,6 +1220,22 @@ private struct RemotePanel: View {
                         Label(RemoteAction.app.label, systemImage: "arrow.clockwise")
                     }
                     .disabled(tv.busy)
+                    if !tv.httpsNote.isEmpty { Text(tv.httpsNote) }
+                    if !tv.httpsActive {
+                        Button(tv.httpsSaved ? "HTTPSを再登録" : "HTTPSを登録") {
+                            pin = ""
+                            tv.registerHTTPS()
+                        }.disabled(tv.busy)
+                    }
+                    if !tv.httpsActive && !tv.httpsNote.isEmpty {
+                        Button("リモコンサービスを起動（テレビ復帰あり）") {
+                            tv.startHTTPSService()
+                        }.disabled(tv.busy)
+                    }
+                    if tv.httpsSaved {
+                        Button("HTTPS登録を解除", role: .destructive) { tv.forgetHTTPS() }
+                            .disabled(tv.busy)
+                    }
                     Button { showLimitations = true } label: {
                         Label("付属リモコンとの違い", systemImage: "info.circle")
                     }
@@ -1185,7 +1357,7 @@ private struct RemotePanel: View {
                 Button("接続鍵と履歴を削除", role: .destructive) { confirmForget = true }
                     .font(.footnote)
                     .frame(minHeight: 44)
-                    .confirmationDialog("この端末のADB接続鍵と履歴を削除しますか？", isPresented: $confirmForget,
+                    .confirmationDialog("この端末のADB接続鍵、HTTPS登録、履歴を削除しますか？", isPresented: $confirmForget,
                                         titleVisibility: .visible) {
                         Button("削除する", role: .destructive) { tv.forgetIdentity() }
                     } message: {
