@@ -33,6 +33,7 @@
 | tv / guide | テレビキー170、番組表キー172。後者は表示未確認 |
 | channel 1〜12 / channel_up / channel_down | 数字キーまたは選局キー。放送アプリで使用。実測は数字1、2、6 |
 | satellite_4k / quick_settings | VIERAのBS/CS 4K切換とクイック設定の表示。設定値は変更しない |
+| chapter_prev / chapter_next | VIERAの録画で現在のチャプターの先頭に戻る / 次のチャプターに進む。CLIでは録画再生画面を確認してから送信する |
 | skip_30 | VIERA録画再生中の30秒送り。1.3倍再生は同じ画面で `play` を使う。CLIでは前面を自分で確認してから送信する |
 | terrestrial / bs / cs | 地上デジタル・BS・CS |
 | input / hdmi 1〜4 | 入力切換メニュー・HDMI直接指定 |

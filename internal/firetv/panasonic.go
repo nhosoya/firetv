@@ -7,7 +7,11 @@ import (
 	"strings"
 )
 
-const vieraSkip30 = "input keyevent KEYCODE_MEDIA_PEEK_CHAPTER"
+var recordingCommands = map[string]string{
+	"skip_30":      "input keyevent KEYCODE_MEDIA_PEEK_CHAPTER",
+	"chapter_prev": "input keyevent KEYCODE_MEDIA_PREV_CHAPTER",
+	"chapter_next": "input keyevent KEYCODE_MEDIA_NEXT_CHAPTER",
+}
 
 var panasonicApps = map[string]string{
 	"myviera":    "com.panasonic.dtv.market.myviera/.MainActivity",

@@ -101,6 +101,8 @@ esac
 	for cmd, key := range map[string]int{"home": 3, "back": 4, "up": 19, "down": 20, "left": 21, "right": 22, "select": 23, "play": 126, "pause": 127, "tv": 170, "guide": 172, "satellite_4k": 237, "quick_settings": 176, "channel_up": 166, "channel_down": 167} {
 		check([]string{cmd}, cmd, fmt.Sprintf("shell\ninput keyevent %d", key), "status", false)
 	}
+	check([]string{"chapter_prev"}, "chapter_prev", "shell\ninput keyevent KEYCODE_MEDIA_PREV_CHAPTER", "status", false)
+	check([]string{"chapter_next"}, "chapter_next", "shell\ninput keyevent KEYCODE_MEDIA_NEXT_CHAPTER", "status", false)
 	check([]string{"skip_30"}, "skip_30", "shell\ninput keyevent KEYCODE_MEDIA_PEEK_CHAPTER", "status", false)
 	check([]string{"epg"}, "epg", "shell\nam start -a android.intent.action.VIEW -d livetv://showEpg -p com.amazon.tv.livetv", "status", false)
 	for n := 1; n <= 9; n++ {

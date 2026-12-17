@@ -35,7 +35,8 @@ ADB欄の数字は `adb -s <target> shell input keyevent <数字>` の末尾。�
 | 20 | 上 / 下 / 左 / 右 / 決定 | `up` / `down` / `left` / `right` / `select` | 19 / 20 / 21 / 22 / 23 | 個別キーの効果は未検証 |
 | 21・22 | サブメニュー / ホーム | `menu` / `home` | 82 / 3 | メニューは未検証。ホームは実機確認済み |
 | 23 | 早戻し / 早送り | `rewind` / `fast_forward` | 89 / 90 | 未検証 |
-| 23 | 前後スキップ | `previous` / `next` | 88 / 87 | 未検証。前後の項目への移動候補 |
+| 23 | 録画のチャプター移動 | `chapter_prev` / `chapter_next` | KEYCODE_MEDIA_PREV_CHAPTER / KEYCODE_MEDIA_NEXT_CHAPTER | 録画再生中に現在の章の先頭に戻る動作と次の章に進む動作を利用者が目視確認 |
+| 23 | 汎用の前後スキップ | `previous` / `next` | 88 / 87 | 未検証。前後の項目への移動候補 |
 | 23 | 再生・一時停止 / 停止 | `play_pause` / `stop` | 85 / 86 | 未検証 |
 | 23 | 1.3倍 / 30秒送り | `play` / `skip_30` | 126 / KEYCODE_MEDIA_PEEK_CHAPTER | VIERA録画再生中に利用者が両方の効果を目視確認。ほかのアプリの挙動は未確認 |
 | 24 | Netflix / YouTube | `launch netflix` / `launch youtube` | `am start -n` と下記の別名 | Netflix直接起動は実機確認済み。YouTube Kidsの操作は確認済み、起動先は環境依存 |
