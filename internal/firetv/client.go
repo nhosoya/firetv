@@ -21,7 +21,7 @@ var keys = map[string]int{
 	"volume_up": 24, "volume_down": 25, "mute": 164,
 	"home": 3, "back": 4, "up": 19, "down": 20, "left": 21, "right": 22, "select": 23,
 	"tv": 170, "guide": 172, "channel_up": 166, "channel_down": 167,
-	"terrestrial": 236, "bs": 238, "cs": 239, "input": 178, "data": 230,
+	"terrestrial": 236, "satellite_4k": 237, "quick_settings": 176, "bs": 238, "cs": 239, "input": 178, "data": 230,
 	"menu": 82, "info": 165, "captions": 175, "audio_track": 222,
 	"blue": 186, "red": 183, "green": 184, "yellow": 185,
 	"play": 126, "pause": 127, "play_pause": 85, "stop": 86, "rewind": 89, "fast_forward": 90,
@@ -53,7 +53,7 @@ func Known(cmd string) bool {
 	}
 	_, ok := keys[cmd]
 	switch cmd {
-	case "power", "volume", "connect", "apps", "launch", "search", "channel", "hdmi", "open", "resolve", "playback", "epg":
+	case "power", "volume", "connect", "apps", "launch", "search", "channel", "hdmi", "open", "resolve", "playback", "epg", "skip_30":
 		return true
 	}
 	return ok
@@ -72,6 +72,8 @@ func action(cmd, arg string) (string, error) {
 		return fmt.Sprintf("input keyevent %d", code), nil
 	}
 	switch cmd {
+	case "skip_30":
+		return vieraSkip30, nil
 	case "epg":
 		return "am start -a android.intent.action.VIEW -d livetv://showEpg -p com.amazon.tv.livetv", nil
 	case "power":

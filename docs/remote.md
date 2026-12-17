@@ -15,7 +15,7 @@ ADB欄の数字は `adb -s <target> shell input keyevent <数字>` の末尾。�
 | 1 | 電源 | `power toggle` | 26 | 未検証。反転するため再送禁止 |
 | 2 | マイアプリ | — | — | メーカー固有・非対応。登録先は端末ごとに異なる |
 | 3 | 地上 / BS / CS | `terrestrial` / `bs` / `cs` | 236 / 238 / 239 | 未検証。既存の `tv` (170) はテレビ一般 |
-| 3 | BS/CS 4K | — | — | メーカー固有・非対応。対応コード不明。衛星サービス切換の240で代用しない |
+| 3 | BS/CS 4K | `satellite_4k` | 237 | 実機で地デジからBS4Kへの切換を確認。CS4Kは未確認 |
 | 4 | 1〜9 | `channel 1` 〜 `channel 9` | 8〜16 | 地上波1・2・6は実機確認済み。残りは未検証 |
 | 4 | 10/0、11、12 | `channel 10` / `channel 11` / `channel 12` | 7 / 227 / 228 | 未検証。10は0キーの仮対応 |
 | 5 | 消音 | `mute` | 164 | 未検証。解除も同じキー |
@@ -29,7 +29,7 @@ ADB欄の数字は `adb -s <target> shell input keyevent <数字>` の末尾。�
 | 14 | 入力切換 | `input` | 178 | 未検証 |
 | 15 | 音声切換 | `audio_track` | 222 | 未検証。放送の二か国語切換と一致するか不明 |
 | 16 | 音量上下 | `volume_up` / `volume_down` | 24 / 25 | 未検証 |
-| 17 | クイック設定 | — | — | メーカー固有・非対応。Android設定画面とは区別 |
+| 17 | クイック設定 | `quick_settings` | 176 | 実機でクイック設定の前面表示を確認 |
 | 18 | 画面表示 | `info` | 165 | 未検証 |
 | 19 | 録画一覧 | `launch recordings` | `am start -n com.panasonic.dtv.recordinglist/.RecordingListActivity` | メーカー固有。直接起動とUI読取を実機確認済み |
 | 20 | 上 / 下 / 左 / 右 / 決定 | `up` / `down` / `left` / `right` / `select` | 19 / 20 / 21 / 22 / 23 | 個別キーの効果は未検証 |
@@ -37,7 +37,7 @@ ADB欄の数字は `adb -s <target> shell input keyevent <数字>` の末尾。�
 | 23 | 早戻し / 早送り | `rewind` / `fast_forward` | 89 / 90 | 未検証 |
 | 23 | 前後スキップ | `previous` / `next` | 88 / 87 | 未検証。前後の項目への移動候補 |
 | 23 | 再生・一時停止 / 停止 | `play_pause` / `stop` | 85 / 86 | 未検証 |
-| 23 | 1.3倍 / 30秒送り | — | — | メーカー固有・非対応。固定倍率や秒数は保証できない |
+| 23 | 1.3倍 / 30秒送り | `play` / `skip_30` | 126 / KEYCODE_MEDIA_PEEK_CHAPTER | VIERA録画再生中に利用者が両方の効果を目視確認。ほかのアプリの挙動は未確認 |
 | 24 | Netflix / YouTube | `launch netflix` / `launch youtube` | `am start -n` と下記の別名 | Netflix直接起動は実機確認済み。YouTube Kidsの操作は確認済み、起動先は環境依存 |
 | 24 | Prime Video、TVer、Hulu、ABEMA | `launch primevideo` / `launch tver` / `launch hulu` / `launch abema` | `am start -n` | 実機でActivity起動確認済み。サービスの利用可否は別 |
 | 24 | U-NEXT、Disney+ | `launch unext` / `launch disneyplus` | `am start -n` | 起動先の解決を確認。起動は未検証 |

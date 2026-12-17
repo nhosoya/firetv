@@ -7,6 +7,8 @@ import (
 	"strings"
 )
 
+const vieraSkip30 = "input keyevent KEYCODE_MEDIA_PEEK_CHAPTER"
+
 var panasonicApps = map[string]string{
 	"myviera":    "com.panasonic.dtv.market.myviera/.MainActivity",
 	"recordings": "com.panasonic.dtv.recordinglist/.RecordingListActivity",
