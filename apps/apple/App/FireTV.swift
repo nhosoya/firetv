@@ -736,6 +736,16 @@ struct TVCandidate: Hashable {
                 if let volume { message = "音量 \(volume.current) / \(volume.max)" }
                 return
             }
+            if key.requiresRecording {
+                watchdog(seconds: 5)
+                message = "録画の再生画面を確認中…"
+                let step = try await perform(.app, client, ticket).steps?.first
+                guard generation == ticket else { return }
+                guard RemoteAction.isRecordingPlayer(package: step?.package, activity: step?.activity) else {
+                    message = "録画を再生してから「\(key.label)」を押してください"
+                    return
+                }
+            }
             if [.mute, .volumeUp, .volumeDown].contains(key) { volume = nil }
             if key.keyCommand != nil {
                 try await sendKeys(key, to: client, ticket: ticket)
@@ -865,7 +875,7 @@ private struct RemotePanel: View {
         .alert("付属リモコンで使う機能", isPresented: $showLimitations) {
             Button("閉じる") {}
         } message: {
-            Text("BS/CS 4Kの専用キーは未特定です。クイック設定の直接起動にはテレビ側の権限が必要です。Alexaへの音声送信には対応していません。1.3倍再生と固定30秒送りは再生アプリに依存します。10/0は0キーを送信します。")
+            Text("Alexaへの音声送信には対応していません。1.3倍再生と30秒送りはVIERAの録画再生画面で使えます。10/0は0キーを送信します。")
         }
         .confirmationDialog("色ボタンの送信", isPresented: Binding(
             get: { pendingColor != nil },
@@ -1108,7 +1118,7 @@ private struct RemotePanel: View {
                 key(.terrestrial)
                 key(.bs)
                 key(.cs)
-                key(.input)
+                key(.satellite4K)
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 5) {
                 ForEach(RemoteNumber.allCases, id: \.self) { n in
@@ -1130,6 +1140,7 @@ private struct RemotePanel: View {
                 key(.guide)
                 key(.launch(.recordings))
                 key(.input)
+                key(.quickSettings, "gearshape")
             }
             Grid(horizontalSpacing: 8, verticalSpacing: 5) {
                 GridRow {
@@ -1170,6 +1181,8 @@ private struct RemotePanel: View {
             HStack {
                 key(.tv)
                 key(.launch(.recordings))
+                key(.speed13)
+                key(.skip30)
             }
             HStack {
                 key(.info)
@@ -1192,7 +1205,7 @@ private struct RemotePanel: View {
                 key(.mute, "speaker.slash.fill")
                 key(.skipForward)
             }
-            Text("時間戻し・送りの秒数は再生アプリによって異なります。")
+            Text("1.3倍・30秒送りは録画再生専用です。時間戻し・送りはアプリによって秒数が異なります。")
                 .font(.footnote).foregroundStyle(.secondary)
         }
     }

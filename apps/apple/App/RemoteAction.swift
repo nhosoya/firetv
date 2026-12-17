@@ -42,6 +42,7 @@ enum RemoteAction: Equatable {
     case menu, guide, tv, channelUp, channelDown
     case terrestrial, bs, cs, info, captions, audio
 
+    case satellite4K, quickSettings, speed13, skip30
     case input, data, blue, red, green, yellow, previous, next, skipBackward, skipForward
     case number(RemoteNumber), launch(TVApp)
     case volume(Int?)
@@ -86,6 +87,10 @@ enum RemoteAction: Equatable {
         case .info: ("画面表示", 165, "info")
         case .captions: ("字幕", 175, "captions")
         case .audio: ("音声切替", 222, "audio_track")
+        case .satellite4K: ("4K", 237, "satellite_4k")
+        case .quickSettings: ("クイック設定", 176, "quick_settings")
+        case .speed13: ("1.3倍再生", 126, "play")
+        case .skip30: ("30秒送り", nil, "skip_30")
         case .input: ("入力切換", 178, "input")
         case .data: ("d データ", 230, "data")
         case .blue: ("青", 186, "blue")
@@ -109,7 +114,15 @@ enum RemoteAction: Equatable {
     var rawValue: String { definition.token }
     var label: String { definition.label }
     static let volumeCommand = "cmd media_session volume --stream 3"
+    var requiresRecording: Bool { self == .speed13 || self == .skip30 }
+
+    static func isRecordingPlayer(package: String?, activity: String?) -> Bool {
+        let player = "com.panasonic.dtv.recordinglist"
+        return package == player && (activity == ".PlayerActivity" || activity == player + ".PlayerActivity")
+    }
+
     var keyCommand: String? {
+        if self == .skip30 { return "input keyevent KEYCODE_MEDIA_PEEK_CHAPTER" }
         if case .volume(let value?) = self {
             return "\(Self.volumeCommand) --set \(value) --get"
         }

@@ -4,7 +4,15 @@ import FireTVCore
 
 @main enum RemoteActionTests {
     static func main() async throws {
-        let keys: [RemoteAction] = [.guide, .blue, .red, .green, .yellow, .input, .data,
+        let player = "com.panasonic.dtv.recordinglist"
+        precondition(RemoteAction.isRecordingPlayer(package: player, activity: ".PlayerActivity"))
+        precondition(RemoteAction.isRecordingPlayer(package: player, activity: player + ".PlayerActivity"))
+        precondition(!RemoteAction.isRecordingPlayer(package: player, activity: ".RecordingListActivity"))
+        precondition(!RemoteAction.isRecordingPlayer(package: "other", activity: ".PlayerActivity"))
+        precondition(!RemoteAction.isRecordingPlayer(package: nil, activity: nil))
+        precondition(RemoteAction.speed13.requiresRecording && RemoteAction.skip30.requiresRecording)
+        let keys: [RemoteAction] = [.satellite4K, .quickSettings, .speed13, .skip30,
+                                    .guide, .blue, .red, .green, .yellow, .input, .data,
                                     .previous, .next, .skipBackward, .skipForward]
         let numbers = RemoteNumber.allCases.map(RemoteAction.number)
         precondition(numbers.map(\.keyCommand) == [8,9,10,11,12,13,14,15,16,7,227,228].map { "input keyevent \($0)" })
