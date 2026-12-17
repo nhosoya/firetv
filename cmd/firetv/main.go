@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nhosoya/firetv/internal/adbexec"
-	"github.com/nhosoya/firetv/internal/firetv"
+	"github.com/nhosoya/tvia/internal/adbexec"
+	"github.com/nhosoya/tvia/internal/firetv"
 )
 
 const usage = `Usage: firetv [options] COMMAND [ARG] [options]

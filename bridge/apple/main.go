@@ -14,7 +14,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/nhosoya/firetv/internal/firetv"
+	"github.com/nhosoya/tvia/internal/firetv"
 )
 
 type reply struct {
