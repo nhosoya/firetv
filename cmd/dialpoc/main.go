@@ -121,7 +121,7 @@ func readPIN(in *bufio.Scanner) string {
 	if runtime.GOOS == "darwin" && os.Getenv("DIAL_PIN_DIALOG") == "1" {
 		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
 		defer cancel()
-		out, err := exec.CommandContext(ctx, "/usr/bin/osascript", "-e", "activate", "-e", `text returned of (display dialog "テレビの Tvia Go PoC に表示された4桁のPINを入力してください。" default answer "" with hidden answer buttons {"キャンセル","認証"} default button "認証" cancel button "キャンセル" with title "Tvia Go PoC" giving up after 90)`).Output()
+		out, err := exec.CommandContext(ctx, "/usr/bin/osascript", "-e", "activate", "-e", `text returned of (display dialog "テレビの Tvia Go PoC に表示された4桁のPINを入力してください。" default answer "" buttons {"キャンセル","認証"} default button "認証" cancel button "キャンセル" with title "Tvia Go PoC" giving up after 90)`).Output()
 		if err != nil {
 			return ""
 		}
@@ -143,6 +143,8 @@ func (d *device) pair(in *bufio.Scanner) bool {
 	if len(pin) != 4 || strings.Trim(pin, "0123456789") != "" {
 		return false
 	}
+	// The TV may close the idle connection while the user enters the PIN.
+	d.client.CloseIdleConnections()
 	b, n := d.call("verify", "POST", d.https+"/pin/verify", `{"pin":"`+pin+`"}`)
 	var reply struct{ Description string }
 	if !ok(n) || json.Unmarshal(b, &reply) != nil || strings.TrimSpace(reply.Description) == "" {
