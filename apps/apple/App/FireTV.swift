@@ -14,10 +14,11 @@ import Security
             }
             .preferredColorScheme(.dark)
             #if os(macOS)
-            .frame(minWidth: 720, idealWidth: 780, minHeight: 510, idealHeight: 550)
+            .frame(minWidth: 360, idealWidth: 410, minHeight: 530, idealHeight: 780)
             #endif
         }
         #if os(macOS)
+        .defaultSize(width: 410, height: 780)
         .windowResizability(.contentSize)
         #endif
     }
@@ -833,54 +834,94 @@ private struct RemotePanel: View {
         return tv.busy ? "接続中" : "未接続"
     }
 
+    // Keep the control pad in its own region, even when the fold is off-center
+    // in local coordinates because of safe areas or window chrome.
+    private func division(in geometry: GeometryProxy) -> CGRect? {
+        #if compiler(>=6.4)
+        if #available(iOS 27.1, macOS 27.1, *) {
+            for region in geometry.reservedRegions(kind: .division, options: .includeInactive) {
+                let rect = region.frame
+                let margin = region.margins
+                if rect.height > rect.width, rect.midX > 0, rect.midX < geometry.size.width {
+                    return CGRect(x: rect.minX - margin.leading, y: 0,
+                                  width: rect.width + margin.leading + margin.trailing, height: geometry.size.height)
+                }
+                if rect.width > rect.height, rect.midY > 0, rect.midY < geometry.size.height {
+                    return CGRect(x: 0, y: rect.minY - margin.top, width: geometry.size.width,
+                                  height: rect.height + margin.top + margin.bottom)
+                }
+            }
+        }
+        #endif
+        return nil
+    }
+
     var body: some View {
         GeometryReader { geometry in
-            ScrollView {
-                let wide = tv.connected && geometry.size.width >= 660
-                let compact = !wide && geometry.size.height < 705
-                let layout = wide
-                    ? AnyLayout(HStackLayout(alignment: .center, spacing: 18))
-                    : AnyLayout(VStackLayout(spacing: 6))
+            let size = geometry.size
+            let fold = division(in: geometry)
+            let across = fold.map { $0.height > $0.width } ?? (size.width >= 680 && size.width > size.height)
+            let split = across ? (fold?.minX ?? size.width / 2) : (fold?.minY ?? max(0, size.height - 404))
+            let end = across ? (fold?.maxX ?? split) : (fold?.maxY ?? split)
+            let compact = !across && fold == nil && size.height < 705
+            let layout = across ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+            if tv.connected {
+                let shortGuide = compact && showGuide
+                let first = max(0, shortGuide ? size.height - 234 : compact ? 112 : split)
+                let gap = compact ? 0 : max(0, end - split)
                 layout {
                     VStack(spacing: 6) {
                         header
-                        if !tv.connected {
+                        if showGuide {
+                            GuidePanel(guide: guide, tv: tv, send: send) { showGuide = false }
+                        } else if compact {
+                            toolButtons
+                        } else {
+                            ScrollView {
+                                tools
+                                    .frame(minHeight: max(0, (across ? size.height : first) - 72))
+                            }
+                            .scrollBounceBehavior(.basedOnSize)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: 460)
+                    .frame(width: across ? first : size.width, height: across ? size.height : first)
+                    Color.clear.frame(width: across ? gap : 0, height: across ? 0 : gap)
+                    let width = across ? max(0, size.width - end) : size.width
+                    let height = across ? size.height : max(0, size.height - first - gap)
+                    ScrollView {
+                        fixedKeys(padWidth: min(208, width * 0.55), reduced: shortGuide)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .frame(maxWidth: 440, minHeight: height, alignment: across || fold != nil ? .center : .bottom)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(width: width, height: height)
+                }
+            } else {
+                VStack(spacing: 6) {
+                    header
+                    if showGuide {
+                        GuidePanel(guide: guide, tv: tv, send: send) { showGuide = false }
+                    } else {
+                        ScrollView {
                             Text(tv.message)
                                 .font(.callout)
                                 .foregroundStyle(tv.failed ? Color.orange : .secondary)
                                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
                                 .accessibilityIdentifier("remote.status")
                             connection
-                        } else if compact {
-                            HStack(spacing: 5) {
-                                ForEach(Panel.allCases, id: \.self) { item in
-                                    Button {
-                                        panel = item
-                                        showTools = true
-                                    } label: {
-                                        Text(item.rawValue).font(.subheadline.bold())
-                                            .frame(maxWidth: .infinity, minHeight: 44)
-                                            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        } else {
-                            tools
                         }
-                    }
-                    .frame(maxWidth: .infinity)
-                    if tv.connected {
-                        if !wide { Spacer(minLength: 0) }
-                        fixedKeys(padWidth: min(208, geometry.size.width * (wide ? 0.26 : 0.55)))
+                        .scrollDismissesKeyboard(.interactively)
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .frame(maxWidth: wide ? 880 : 440, minHeight: geometry.size.height, alignment: wide ? .center : .top)
+                .padding(14)
+                .frame(maxWidth: 440)
                 .frame(maxWidth: .infinity)
             }
-            .scrollDismissesKeyboard(.interactively)
         }
         .background(Color(red: 0.045, green: 0.08, blue: 0.13).ignoresSafeArea())
         .tint(tv.connected ? .white : .mint)
@@ -909,9 +950,6 @@ private struct RemotePanel: View {
             Button("キャンセル", role: .cancel) {}
         } message: { _ in
             Text("画面によっては削除などに割り当てられています。テレビの表示を確認してください。")
-        }
-        .sheet(isPresented: $showGuide) {
-            GuidePanel(guide: guide, tv: tv, send: send)
         }
         .sheet(isPresented: $showVolume) {
             VolumePanel(tv: tv, shortcut: $shortcut, send: send)
@@ -942,9 +980,9 @@ private struct RemotePanel: View {
             if ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1" {
                 guide.isPreview = true
             }
-            showGuide = true
+            showGuide.toggle()
         } label: {
-            Label(tv.connected ? "放送中の番組" : "放送中", systemImage: "list.bullet.rectangle")
+            Label(showGuide ? "一覧を閉じる" : tv.connected ? "放送中の番組" : "放送中", systemImage: "list.bullet.rectangle")
                 .font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.7)
                 .frame(maxWidth: tv.connected ? .infinity : nil, minHeight: 44)
                 .background(.white.opacity(tv.connected ? 0.095 : 0), in: RoundedRectangle(cornerRadius: 14))
@@ -1116,6 +1154,22 @@ private struct RemotePanel: View {
         case numbers = "選局", media = "再生", apps = "アプリ", more = "その他"
     }
 
+    private var toolButtons: some View {
+        HStack(spacing: 5) {
+            ForEach(Panel.allCases, id: \.self) { item in
+                Button {
+                    panel = item
+                    showTools = true
+                } label: {
+                    Text(item.rawValue).font(.subheadline.bold())
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
     private var tools: some View {
         VStack(spacing: 6) {
             Picker("操作パネル", selection: $panel) {
@@ -1242,28 +1296,30 @@ private struct RemotePanel: View {
         .disabled(tv.busy)
     }
 
-    private func fixedKeys(padWidth: CGFloat) -> some View {
+    private func fixedKeys(padWidth: CGFloat, reduced: Bool) -> some View {
         VStack(spacing: 6) {
-            HStack(spacing: 6) {
-                key(.guide, "calendar", title: "番組表")
-                guideButton
-                if shortcut >= 0 {
-                    Button { send(.volume(shortcut)) } label: {
-                        Text("★ \(shortcut)").bold().frame(width: 56, height: 44)
-                            .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
+            if !reduced {
+                HStack(spacing: 6) {
+                    key(.guide, "calendar", title: "番組表")
+                    guideButton
+                    if shortcut >= 0 {
+                        Button { send(.volume(shortcut)) } label: {
+                            Text("★ \(shortcut)").bold().frame(width: 56, height: 44)
+                                .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(tv.busy)
+                        .accessibilityLabel("音量を\(shortcut)に設定")
                     }
-                    .buttonStyle(.plain)
-                    .disabled(tv.busy)
-                    .accessibilityLabel("音量を\(shortcut)に設定")
                 }
+                HStack(spacing: 6) {
+                    key(.terrestrial, "tv", title: "テレビ", stacked: true)
+                    key(.launch(.recordings), "list.bullet.rectangle", title: "録画一覧", stacked: true)
+                    key(.launch(.youtube), "play.rectangle.fill", title: "YouTube", stacked: true)
+                    key(.launch(.netflix), "film", title: "Netflix", stacked: true)
+                }
+                colorKeys
             }
-            HStack(spacing: 6) {
-                key(.terrestrial, "tv", title: "テレビ", stacked: true)
-                key(.launch(.recordings), "list.bullet.rectangle", title: "録画一覧", stacked: true)
-                key(.launch(.youtube), "play.rectangle.fill", title: "YouTube", stacked: true)
-                key(.launch(.netflix), "film", title: "Netflix", stacked: true)
-            }
-            colorKeys
             HStack(spacing: 6) {
                 VStack(spacing: 5) {
                     padKey(.volumeUp, "speaker.plus.fill")
@@ -1483,57 +1539,53 @@ private struct GuidePanel: View {
     @ObservedObject var guide: GuideStore
     @ObservedObject var tv: Television
     let send: (RemoteAction) -> Void
-    @Environment(\.dismiss) private var dismiss
+    var close: (() -> Void)?
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: 4) {
             HStack {
-                VStack(alignment: .leading) {
-                    Text("いま放送中").font(.title.bold())
-                    Text("東京の地デジ  ·  日本時間  ·  EPG.pw").font(.caption).foregroundStyle(.secondary)
-                }
+                Text("放送中").font(.headline)
+                Text("東京・地デジ").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button { Task { await guide.refresh(force: true) } } label: {
                     Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
                 }
                 .disabled(guide.loading)
                 .accessibilityLabel("番組表を更新")
-                Button("閉じる") { dismiss() }.frame(minHeight: 44)
+                if let close {
+                    Button(action: close) {
+                        Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                    }.accessibilityLabel("番組一覧を閉じる")
+                }
             }
-            .padding()
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                LazyVStack(alignment: .leading, spacing: 5) {
                     if guide.loading { ProgressView("番組表を取得中…") }
                     if let error = guide.error { Text(error).foregroundStyle(.orange) }
+                    if !tv.connected { Text("テレビに接続すると選局できます") }
                     if !guide.listings.isEmpty {
-                        Text(tv.connected ? "放送中の番組をタップして選局" : "テレビに接続すると選局できます")
-                            .font(.subheadline)
                         TimelineView(.everyMinute) { context in
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 12)], spacing: 12) {
+                            VStack(spacing: 5) {
                                 ForEach(TokyoStation.allCases, id: \.self) { station in
                                     row(station, at: context.date)
                                 }
                             }
                         }
                     }
-                    if let updated = guide.updated {
-                        Text("取得 \(GuideTime.display(updated))")
-                    }
+                    if let updated = guide.updated { Text("更新 \(GuideTime.display(updated))（日本時間）") }
                     Text("番組は変更になる場合があります。東京の標準リモコン番号で選局します。")
                     Link("番組情報の提供元  EPG.pw", destination: URL(string: "https://www.epg.pw/xmltv.html")!)
                 }
                 .font(.footnote)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal)
-                .padding(.bottom)
             }
         }
-        .tint(.mint)
-        .background(Color(red: 0.045, green: 0.08, blue: 0.13))
+        .padding(.horizontal, 6)
+        .padding(.bottom, 6)
+        .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 20))
+        .tint(.white)
+        .buttonStyle(.plain)
         .task { await guide.refresh() }
-        #if os(macOS)
-        .frame(width: 460, height: 690)
-        #endif
     }
 
     private func row(_ station: TokyoStation, at now: Date) -> some View {
@@ -1543,35 +1595,31 @@ private struct GuidePanel: View {
         return Button {
             guard let live, live.live(at: .now), tv.canSend(.tune(live)) else { return }
             send(.tune(live))
-            dismiss()
         } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("\(station.rawValue)").font(.headline)
-                        .frame(width: 30, height: 30).background(.mint, in: Circle()).foregroundStyle(.black)
-                    Text(station.source.name).font(.subheadline.bold())
-                    Spacer()
-                    if let live {
-                        Text("残り \(Int(ceil(live.end.timeIntervalSince(now) / 60)))分").foregroundStyle(.mint)
+            HStack(spacing: 10) {
+                Text("\(station.rawValue)").font(.headline.monospacedDigit())
+                    .frame(width: 32, height: 32).background(.white.opacity(0.12), in: Circle())
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        Text(station.source.name).bold()
+                        Spacer()
+                        if let live {
+                            Text("残り \(Int(ceil(live.end.timeIntervalSince(now) / 60)))分")
+                                .monospacedDigit()
+                        }
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                    Text(live?.title ?? "現在の番組情報なし").font(.subheadline.bold())
+                        .lineLimit(2).multilineTextAlignment(.leading)
+                    if let next {
+                        Text("次  \(GuideTime.display(next.start))  \(next.title)")
+                            .font(.caption).lineLimit(1).foregroundStyle(.secondary)
                     }
                 }
-                if let live {
-                    Text("\(GuideTime.display(live.start)) – \(GuideTime.display(live.end))")
-                        .monospacedDigit().foregroundStyle(.secondary)
-                }
-                Text(live?.title ?? "現在の番組情報なし").font(.headline)
-                    .lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
-                if let live {
-                    ProgressView(value: now.timeIntervalSince(live.start) / live.end.timeIntervalSince(live.start))
-                }
-                if let next {
-                    Text("次  \(GuideTime.display(next.start))  \(next.title)")
-                        .lineLimit(1).foregroundStyle(.secondary)
-                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
-            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
+            .padding(8)
+            .background(.white.opacity(0.085), in: RoundedRectangle(cornerRadius: 14))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(live == nil || !tv.connected || tv.busy)
@@ -1582,6 +1630,7 @@ private struct GuidePanel: View {
 @MainActor private func guidePreview() -> some View {
     let tv = Television(host: "")
     tv.connected = true
+    tv.message = "接続しました"
     let guide = GuideStore()
     guide.isPreview = true
     let now = Date.now
