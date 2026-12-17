@@ -855,6 +855,40 @@ private struct RemotePanel: View {
         return nil
     }
 
+    // GeometryReader is already inside the safe area. Only reserve the part
+    // of a top cutout that still intersects the leading pane in local space.
+    private func topClearance(in geometry: GeometryProxy, width: CGFloat) -> CGFloat {
+        #if compiler(>=6.4)
+        if #available(iOS 27.1, macOS 27.1, *) {
+            let top = CGRect(x: 0, y: 0, width: width, height: 64)
+            return geometry.reservedRegions(kind: .occlusion)
+                .filter { $0.frame.intersects(top) && $0.frame.height < geometry.size.height / 2 }
+                .map { max(0, $0.frame.maxY + $0.margins.bottom) }.max() ?? 0
+        }
+        #endif
+        return 0
+    }
+
+    private var connecting: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "tv").font(.system(size: 44, weight: .medium))
+                .accessibilityHidden(true)
+            HStack(spacing: 12) {
+                ProgressView().controlSize(.small).accessibilityHidden(true)
+                Text(tv.searching ? "Fire TVを検索中" : "Fire TVに接続中").font(.title3.bold())
+            }
+            Text(tv.message).font(.callout).foregroundStyle(.secondary)
+                .accessibilityIdentifier("remote.status")
+            if !tv.fingerprint.isEmpty { fingerprintDetails }
+            Button("中止") { tv.stopManually() }
+                .buttonStyle(.bordered)
+                .frame(minWidth: 88, minHeight: 44)
+        }
+        .multilineTextAlignment(.center)
+        .padding(20)
+        .frame(maxWidth: 400)
+    }
+
     var body: some View {
         GeometryReader { geometry in
             let size = geometry.size
@@ -864,27 +898,34 @@ private struct RemotePanel: View {
             let end = across ? (fold?.maxX ?? split) : (fold?.maxY ?? split)
             let compact = !across && fold == nil && size.height < 665
             let layout = across ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+            let clearance = topClearance(in: geometry, width: across ? split : size.width)
             if tv.connected {
                 let shortGuide = compact && showGuide
-                let first = max(0, shortGuide ? size.height - 234 : compact ? 112 : split)
+                let first = max(0, shortGuide ? size.height - 234 : compact ? 112 + clearance : split)
                 let gap = compact ? 0 : max(0, end - split)
                 layout {
-                    VStack(spacing: 6) {
-                        header
+                    let inset = max(across ? 18 : 6, clearance + 6)
+                    let available = max(0, (across ? size.height : first) - inset - 6)
+                    Group {
                         if showGuide {
-                            GuidePanel(guide: guide, tv: tv, send: send) { showGuide = false }
-                        } else if compact {
-                            toolButtons
+                            VStack(spacing: 6) {
+                                header
+                                GuidePanel(guide: guide, tv: tv, send: send) { showGuide = false }
+                            }
                         } else {
                             ScrollView {
-                                tools
-                                    .frame(minHeight: max(0, (across ? size.height : first) - 72))
+                                VStack(spacing: 6) {
+                                    header
+                                    if compact { toolButtons } else { tools }
+                                }
+                                .frame(minHeight: available)
                             }
                             .scrollBounceBehavior(.basedOnSize)
                         }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, across ? 18 : 12)
+                    .padding(.top, inset)
+                    .padding(.bottom, 6)
                     .frame(maxWidth: 460)
                     .frame(width: across ? first : size.width, height: across ? size.height : first)
                     Color.clear.frame(width: across ? gap : 0, height: across ? 0 : gap)
@@ -900,6 +941,15 @@ private struct RemotePanel: View {
                     .scrollBounceBehavior(.basedOnSize)
                     .frame(width: width, height: height)
                 }
+            } else if !showGuide && (tv.busy || tv.searching) {
+                let height = max(0, (fold != nil && !across ? split : size.height) - clearance)
+                ScrollView {
+                    connecting
+                        .frame(maxWidth: .infinity, minHeight: height)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(width: fold != nil && across ? max(0, split) : size.width, height: height)
+                .padding(.top, clearance)
             } else {
                 VStack(spacing: 6) {
                     header
@@ -918,6 +968,7 @@ private struct RemotePanel: View {
                     }
                 }
                 .padding(14)
+                .padding(.top, clearance)
                 .frame(maxWidth: 440)
                 .frame(maxWidth: .infinity)
             }
@@ -1052,6 +1103,19 @@ private struct RemotePanel: View {
         }
     }
 
+    private var fingerprintDetails: some View {
+        VStack(spacing: 8) {
+            Text("接続鍵の指紋").font(.headline)
+            Text(tv.fingerprint).font(.body.monospaced()).textSelection(.enabled)
+            if ProcessInfo.processInfo.environment["FIRETV_TEST"] == "navigation" {
+                Text("テスト用の一時鍵です。指紋を照合し、今回だけ許可してください。").font(.footnote)
+            } else {
+                Text("自分のテレビで指紋が一致した場合のみ許可してください。「常に許可」を選ぶと、この端末の鍵で次回からもADB接続できます。")
+                    .font(.footnote)
+            }
+        }
+    }
+
     private var connection: some View {
         VStack(alignment: .leading, spacing: 16) {
             if !tv.busy {
@@ -1106,14 +1170,7 @@ private struct RemotePanel: View {
                 }
             }
             if !tv.fingerprint.isEmpty {
-                Text("接続鍵の指紋").font(.headline)
-                Text(tv.fingerprint).font(.body.monospaced()).textSelection(.enabled)
-                if ProcessInfo.processInfo.environment["FIRETV_TEST"] == "navigation" {
-                    Text("テスト用の一時鍵です。指紋を照合し、今回だけ許可してください。").font(.footnote)
-                } else {
-                    Text("自分のテレビで指紋が一致した場合のみ許可してください。「常に許可」を選ぶと、この端末の鍵で次回からもADB接続できます。")
-                        .font(.footnote)
-                }
+                fingerprintDetails
             } else if !tv.busy {
                 Button {
                     editing = false
