@@ -1,5 +1,7 @@
 # コマンドリファレンス
 
+このページは外部の `adb` を使う `firetv` CLIのリファレンス。AppleアプリのHTTPS登録や自動復旧は[アプリの手順](../apps/apple/README.md#httpsリモコン)、DIALとHTTPSの単独検証は[`dialpoc`](../cmd/dialpoc/README.md)を参照。
+
 以下は独立した使用例。上から順に実行する必要はない。
 
 ```sh

@@ -37,7 +37,9 @@ open apps/apple/FireTV.xcodeproj
 
 自動復旧は合成データで検証した。実機でのサービス停止からの復旧と、スリープ中の挙動は未確認。
 
-| 操作 | HTTPS登録時の経路 |
+### 操作別の通信経路
+
+| 操作 | 「接続済み · HTTPS」のときの経路 |
 |---|---|
 | 十字キー、決定、戻る、ホーム、メニュー | HTTPS |
 | 音量上下、消音 | HTTPSで単発のみ。音量の取得と数値指定はADB |
@@ -68,7 +70,7 @@ build/HTTPSRemoteTests
 
 ## 構成
 
-Goの internal/firetv が操作計画を作り、bridge/apple の非同期APIを経由してSwift側が要求を受け取る。制御情報はJSON、データは長さ付きバッファ。ジョブと要求の番号を照合して二重処理を防ぐ。通信中のキャンセルや結果不明時にはキーを自動再送しない。CLIは internal/adbexec を経由して外部adbを利用する。
+Goの `internal/firetv` が操作計画を作り、`bridge/apple` の非同期APIを経由してSwift側が要求を受け取る。[FireTV.swift](App/FireTV.swift) が許可済みの操作と照合し、登録状態と操作に応じて [HTTPSRemote.swift](App/HTTPSRemote.swift) またはSwiftADBで送信する。制御情報はJSON、データは長さ付きバッファ。ジョブと要求の番号を照合して二重処理を防ぐ。通信中のキャンセルや結果不明時にはキーを自動再送しない。CLIは internal/adbexec を経由して外部adbを利用する。
 
 現状は検証用で、通信中はポーリングを行う。SwiftADBのTLS処理の検証、通信中断時のリソース解放、各OSでの永続鍵の実機検証、本番向け配布は未完了。利用対象は管理下の信頼できるネットワークに限定する。SwiftADBを本番の依存とする判断は未決定。
 

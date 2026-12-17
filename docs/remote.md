@@ -2,6 +2,8 @@
 
 [Panasonicの機種別サポート](https://panasonic.jp/viera/products/TV-55Z95A/support.html)で公開されている[取扱説明書の8ページ](https://panasonic.jp/content/dam/panasonic/jp/ja/pim-assets/support/manual/000/000/002/407/920/000000002407920/tv_65_55z95a.pdf#page=8)で付属品番 **N2QBYA000078** を確認した。番号は[24ページのリモコン図](https://panasonic.jp/content/dam/panasonic/jp/ja/pim-assets/support/manual/000/000/002/407/920/000000002407920/tv_65_55z95a.pdf#page=24)に対応する。再生キーの効果は[ビエラ操作ガイドの外部機器操作](https://panasonic.jp/content/dam/panasonic/jp/ja/pim-assets/support/manual/000/000/003/959/176/000000003959176/tv_65zs9_65_55z95a_em.pdf#page=60)のように接続先にも依存する。
 
+以下はCLIでADBを使う場合の対応表。Appleアプリでは同じボタンでも通信経路が異なるため、[HTTPSとADBの使い分け](../apps/apple/README.md#操作別の通信経路)を参照。
+
 ADB欄の数字は `adb -s <target> shell input keyevent <数字>` の末尾。キーの意味は[Android KeyEvent](https://developer.android.com/reference/android/view/KeyEvent)に基づく候補。物理ボタンの存在はFire OSでのADB動作を保証しない。表の順に試す手順ではない。
 
 - **実機確認済み** は実機で効果まで分かった操作。Go版の確認範囲は[検証メモ](devices.md)を参照。

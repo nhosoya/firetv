@@ -1,14 +1,31 @@
 # Tvia
 
-The repository also includes an [experimental SwiftUI app](apps/apple/README.md) that embeds the same Go core. Xcode is optional for CLI development.
+[日本語で読む](README.ja.md) · [Apple app](apps/apple/README.md) · [CLI setup](#install-the-cli) · [CI](https://github.com/nhosoya/tvia/actions/workflows/ci.yml)
 
-[日本語で読む](README.ja.md) · [CI](https://github.com/nhosoya/tvia/actions/workflows/ci.yml)
+Control a Fire TV from an iPhone, iPad, Mac or terminal. Tvia includes a SwiftUI remote and a Go CLI that share a Go core. Neither requires a companion app on the TV.
 
-Control a Fire TV from your terminal over Android Debug Bridge (ADB). Check which app is open, send remote keys, or run a sequence and inspect the result. Commands return JSON for shell scripts and AI agents.
+| Start here | What you can do | Connection |
+|---|---|---|
+| [Apple remote](#apple-remote) | Navigate with the D-pad, adjust volume, control playback and launch apps | Built-in ADB client with optional PIN-paired HTTPS |
+| [`firetv` CLI](#install-the-cli) | Send keys, run sequences and inspect the screen or playback state as JSON | External `adb` on the computer |
 
-The CLI is a single Go binary that calls `adb`. It requires no companion app on the TV. Hardware testing has focused on the Panasonic VIERA TV-55Z95A with Fire OS 8. Other devices may handle keys, app launches, or screenshots differently.
+The experimental Apple app currently accepts only the **Panasonic VIERA TV-55Z95A** (model code `AFTTOR001`), tested on Fire OS 8. The CLI can target other Fire TV devices. Key handling, app availability and screen capture vary by model.
 
-## Install
+## Apple remote
+
+1. [Build Tvia in Xcode](apps/apple/README.md#ビルド) for macOS 14+, iOS 17+ or iPadOS 17+. Connect the device and TV to the same trusted LAN.
+2. Enable ADB debugging on the TV. Let Tvia find it via Bonjour or enter its private IPv4 address. Compare the ADB fingerprints before approving the connection. **The app still needs ADB** to verify the TV model and read state. It runs its own client, so you can use your phone without a Mac relay.
+3. Choose **… → HTTPSを登録** (Pair over HTTPS) and enter the four-digit PIN shown on the TV. Each device saves its token and the TV certificate fingerprint in Keychain.
+
+**接続済み · HTTPS** means Tvia prefers HTTPS for navigation, directional holds, volume up/down, mute, play/pause, rewind, fast-forward and eight streaming app shortcuts. Power, exact volume, Stop, channel selection and VIERA recording controls still use ADB.
+
+**接続済み · ADB** means ADB is available and HTTPS is inactive. Tvia can reconnect with saved credentials. If the service is unreachable, Tvia uses DIAL to start it automatically only after ADB confirms the TV is awake. It never repeats an uncertain key press over ADB. See [pairing and recovery](apps/apple/README.md#httpsリモコン).
+
+The HTTPS API is unofficial. Mac and iPhone tests confirmed PIN pairing, reuse after restart and left/right navigation. Other HTTPS controls and automatic recovery still need hardware checks. See the [test notes](docs/devices.md#httpsリモコン) and the [standalone Go experiment](cmd/dialpoc/README.md).
+
+## Install the CLI
+
+The `firetv` command is a single Go binary. It uses ADB for all TV operations, even if you paired the Apple app. You can develop the CLI without Xcode.
 
 **You need `adb` on your computer to control the TV or read its state.** `go install` does not install `adb`. You can use `firetv --help` and preview sequences with `--dry-run` without it.
 
@@ -77,7 +94,7 @@ firetv launch youtube --wait 2 --after status
 
 ### Launch apps and open links
 
-Use `firetv launch ALIAS` with `youtube`, `netflix`, `primevideo`, `tver`, `hulu`, `abema`, `silk`, `nordvpn`, `recordings` or `live`. The same aliases work with `wait-app` and `assert-app`. Availability depends on the device.
+Use `firetv launch ALIAS` with `youtube`, `netflix`, `primevideo`, `tver`, `unext`, `disneyplus`, `myviera`, `hulu`, `abema`, `silk`, `nordvpn`, `recordings` or `live`. The same aliases work with `wait-app` and `assert-app`. Availability depends on the device.
 
 Check whether the installed app handles a link without opening it. These sample IDs are placeholders.
 

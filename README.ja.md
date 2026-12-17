@@ -1,14 +1,31 @@
 # Tvia
 
-同じGoコアを使う [Apple向け検証アプリ](apps/apple/README.md) を同梱しています。CLI単体の開発にはXcodeは不要です。
+[English](README.md) · [Appleアプリ](apps/apple/README.md) · [CLIの導入](#cliのインストール) · [CI](https://github.com/nhosoya/tvia/actions/workflows/ci.yml)
 
-[English](README.md) · [CI](https://github.com/nhosoya/tvia/actions/workflows/ci.yml)
+iPhone、iPad、MacやターミナルからFire TVを操作できます。SwiftUIのリモコンアプリとCLIはGoコアを共有しています。テレビ側に専用アプリを入れる必要はありません。
 
-ターミナルからAndroid Debug Bridge（ADB）経由でFire TVを操作するCLIです。前面アプリの確認、リモコン操作、複数の操作と結果の確認をまとめて実行できます。結果はJSONで返すので、シェルスクリプトやAIエージェントからも使えます。
+| 使い方 | 主な機能 | 接続方法 |
+|---|---|---|
+| [Appleアプリ](#appleアプリ) | 十字キー、音量調整、再生操作、アプリ起動 | 内蔵のADBクライアントと、PIN登録で使えるHTTPS |
+| [`firetv` CLI](#cliのインストール) | キー送信、連続操作、画面や再生状態の取得。結果はJSONで出力 | PCの外部コマンド `adb` |
 
-Goの単一バイナリから外部の `adb` を呼び出します。テレビ側に専用アプリは不要です。主な検証機はFire OS 8搭載のPanasonic VIERA TV-55Z95Aです。キー操作やアプリ起動、画像取得の挙動は機種によって異なります。
+Appleアプリは現在、Fire OS 8搭載の **Panasonic VIERA TV-55Z95A**（機種コード `AFTTOR001`）を対象とした検証版です。CLIではほかのFire TVも指定できます。キーの動作、起動できるアプリ、画面取得の可否は機種によって異なります。
 
-## インストール
+## Appleアプリ
+
+1. [XcodeでTviaをビルド](apps/apple/README.md#ビルド)します。対象はmacOS 14以降、iOS・iPadOS 17以降です。テレビと端末を同じ信頼できるLANに接続します。
+2. テレビでADBデバッグを有効にします。Bonjourでテレビを検出するか、プライベートIPv4アドレスを入力し、テレビとアプリの指紋を照合してから接続を許可します。**機種確認と状態取得には引き続きADBが必要です。** アプリにADBクライアントを内蔵しているので、iPhoneからはMacを介さずに操作できます。
+3. 接続後に「…」→「HTTPSを登録」を選び、テレビに表示された4桁のPINを入力します。認証トークンとテレビの証明書の指紋は端末ごとにキーチェーンに保存されます。
+
+**「接続済み · HTTPS」** では、十字キーとその長押し、決定・戻る・ホーム・メニュー、音量上下・消音、再生・一時停止、早戻し・早送り、配信アプリ8種類の起動にHTTPSを優先します。電源、音量の数値指定、停止、選局、録画操作などはADBを使います。
+
+**「接続済み · ADB」** ではADBで操作できます。HTTPS登録済みなら保存した認証情報で再接続を試みます。サービスが応答しない場合、テレビの起動をADBで確認できたときだけDIALで自動起動を試みます。送達不明の操作をADBで再送することはありません。[登録と復旧の手順](apps/apple/README.md#httpsリモコン)
+
+HTTPSは非公式の互換APIです。MacとiPhoneでPIN登録、アプリ再起動後の認証、左右移動を確認しました。ほかのHTTPS操作と自動復旧は実機検証が残っています。[検証記録](docs/devices.md#httpsリモコン) · [Goの独立した検証ツール](cmd/dialpoc/README.md)
+
+## CLIのインストール
+
+`firetv` はGoの単一バイナリです。AppleアプリでHTTPSを登録していても、CLIのテレビ操作はすべてADBを使います。CLI単体の開発にはXcodeは不要です。
 
 **テレビの操作や状態取得には、PCに別途 `adb` が必要です。** `go install` では `adb` はインストールされません。`firetv --help` と `sequence` の `--dry-run` は `adb` なしでも使えます。
 
@@ -77,7 +94,7 @@ firetv launch youtube --wait 2 --after status
 
 ### アプリの起動とディープリンク
 
-`firetv launch ALIAS` には `youtube`、`netflix`、`primevideo`、`tver`、`hulu`、`abema`、`silk`、`nordvpn`、`recordings`、`live` が使えます。`wait-app` と `assert-app` でも共通です。起動できるアプリは機種によって異なります。
+`firetv launch ALIAS` には `youtube`、`netflix`、`primevideo`、`tver`、`unext`、`disneyplus`、`myviera`、`hulu`、`abema`、`silk`、`nordvpn`、`recordings`、`live` が使えます。`wait-app` と `assert-app` でも共通です。起動できるアプリは機種によって異なります。
 
 次の例はアプリを開かずに、端末がリンクの処理先を見つけられるか確認します。IDは架空です。
 
