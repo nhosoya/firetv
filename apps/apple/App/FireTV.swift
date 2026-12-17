@@ -99,7 +99,7 @@ enum LinkError: LocalizedError {
         case .model: "対象のテレビと機種が一致しません"
         case .command: "操作結果を確認できませんでした。自動再送はしません"
         case .timeout: "接続または応答がタイムアウトしました"
-        case .connection: "テレビと接続できません。Wi-Fiと接続許可を確認してください"
+        case .connection: "テレビと接続できません。ネットワークと接続許可を確認してください"
         }
     }
 }
@@ -190,7 +190,6 @@ enum RemoteAction: Equatable {
 
 }
 
-#if os(iOS)
 // Store the private SecKey itself. No export to UserDefaults, files, or iCloud.
 private enum RemoteIdentity {
     private static let tag = Data("FireTV.adb.identity.v1".utf8)
@@ -236,7 +235,6 @@ private enum RemoteIdentity {
         guard status == errSecSuccess || status == errSecItemNotFound else { throw LinkError.identity }
     }
 }
-#endif
 
 private func privateIPv4(_ host: String) -> Bool {
     guard let address = IPv4Address(host) else { return false }
@@ -262,7 +260,6 @@ struct TVCandidate: Hashable {
     }
 }
 
-#if os(iOS)
 @MainActor private final class FireTVSearch: NSObject, @preconcurrency NetServiceBrowserDelegate,
                                           NetServiceDelegate {
     private let browser = NetServiceBrowser()
@@ -328,9 +325,14 @@ struct TVCandidate: Hashable {
         finish(found.sorted { $0.host < $1.host }, unresolved)
     }
 }
-#endif
 
 @MainActor final class Television: ObservableObject {
+    #if os(macOS)
+    private static let deviceName = "FireTV-Mac"
+    #else
+    private static let deviceName = "FireTV-iPhone"
+    #endif
+
     @Published var host: String
 
     @Published private(set) var history: [String]
@@ -362,21 +364,16 @@ struct TVCandidate: Hashable {
     private var paused = false
     @Published private var lastPhase: ScenePhase?
     private var active: Bool { lastPhase == .active }
-    #if os(iOS)
     private var search: FireTVSearch?
-    #endif
 
     func stopSearch() {
-        #if os(iOS)
         search?.cancel()
         search = nil
-        #endif
         if searching { message = "検索を中止しました" }
         searching = false
     }
 
     func discover(auto: Bool) {
-        #if os(iOS)
         guard !searching, !busy, !connected, active, defaults != nil else { return }
         let finder = FireTVSearch()
         search = finder
@@ -387,15 +384,12 @@ struct TVCandidate: Hashable {
         finder.start { [weak self] results, incomplete in
             self?.finishSearch(results, incomplete: incomplete, auto: auto)
         }
-        #endif
     }
 
     private func finishSearch(_ results: [TVCandidate], incomplete: Bool, auto: Bool) {
         guard searching, active, !busy, !connected else { return }
         searching = false
-        #if os(iOS)
         search = nil
-        #endif
         candidates = results
         let savedID = defaults?.data(forKey: "verifiedBonjourID")
         if auto, automatic, !paused, !incomplete {
@@ -466,7 +460,7 @@ struct TVCandidate: Hashable {
             if environment["FIRETV_HOST"] != nil { Task { await startIfRequested() } }
             return
         }
-        #if os(iOS) && !targetEnvironment(simulator)
+        #if !targetEnvironment(simulator)
         guard automatic, !paused, !failed, environment["XCODE_RUNNING_FOR_PREVIEWS"] != "1",
               environment["XCTestConfigurationFilePath"] == nil else { return }
         if let configured = environment["FIRETV_HOST"] {
@@ -508,7 +502,6 @@ struct TVCandidate: Hashable {
         defaults.set(history, forKey: Self.historyKey)
     }
 
-    #if os(iOS)
     func forgetIdentity() {
         guard !connected, !busy, defaults != nil else { return }
         do {
@@ -520,7 +513,6 @@ struct TVCandidate: Hashable {
             message = LinkError.identity.localizedDescription
         }
     }
-    #endif
 
     @Published var message = "同じWi-Fiのテレビに接続してください"
     @Published var fingerprint = ""
@@ -752,14 +744,10 @@ struct TVCandidate: Hashable {
         do {
             if key == .connect {
                 guard privateIPv4(host) else { throw LinkError.address }
-                #if os(iOS)
                 let pair = try test ? KeyPair.generate() : RemoteIdentity.loadOrCreate()
-                #else
-                let pair = try KeyPair.generate()
-                #endif
                 let pub = try AndroidPubkey.encode(publicKey:pair.publicKey)
                 fingerprint = Insecure.MD5.hash(data:pub).map{String(format:"%02X",$0)}.joined(separator:":")
-                let client = AdbConnection(host:host,port:5555,keyPair:pair,api:30,deviceName:"FireTV-iPhone")
+                let client = AdbConnection(host:host,port:5555,keyPair:pair,api:30,deviceName:Self.deviceName)
                 link = client
                 watchdog(seconds:180)
                 message = "接続中です。テレビに確認が出たら指紋を照合してください"
@@ -1029,10 +1017,9 @@ private struct RemotePanel: View {
 
     private var connection: some View {
         VStack(alignment: .leading, spacing: 16) {
-            #if os(iOS)
             if !tv.busy {
                 Toggle("自動接続", isOn: $tv.automatic)
-                Text("起動・復帰時にFire TVを検索します。未検出で、手動接続した履歴がある場合は前回のIPを使います。信頼できるWi-Fiでのみ有効にしてください。")
+                Text("起動・復帰時にFire TVを検索します。未検出で、手動接続した履歴がある場合は前回のIPを使います。信頼できるネットワークでのみ有効にしてください。")
                     .font(.footnote).foregroundStyle(.secondary)
                 Button {
                     if tv.searching { tv.stopSearch() } else { tv.discover(auto: false) }
@@ -1056,10 +1043,13 @@ private struct RemotePanel: View {
                     }
                 }
             }
-            #endif
             TextField("テレビのIPv4アドレス", text: $tv.host)
                 .focused($editing)
+                #if os(macOS)
+                .onChange(of: tv.host) { _, _ in if editing { tv.stopSearch() } }
+                #else
                 .onChange(of: editing) { _, focused in if focused { tv.stopSearch() } }
+                #endif
                 .textFieldStyle(.roundedBorder)
                 .font(.title3.monospacedDigit())
                 .disabled(tv.busy)
@@ -1081,17 +1071,12 @@ private struct RemotePanel: View {
             if !tv.fingerprint.isEmpty {
                 Text("接続鍵の指紋").font(.headline)
                 Text(tv.fingerprint).font(.body.monospaced()).textSelection(.enabled)
-                #if os(iOS)
                 if ProcessInfo.processInfo.environment["FIRETV_TEST"] == "navigation" {
                     Text("テスト用の一時鍵です。指紋を照合し、今回だけ許可してください。").font(.footnote)
                 } else {
                     Text("自分のテレビで指紋が一致した場合のみ許可してください。「常に許可」を選ぶと、この端末の鍵で次回からもADB接続できます。")
                         .font(.footnote)
                 }
-                #else
-                Text("指紋が一致したら今回だけ許可してください。切断時に鍵を破棄します。")
-                    .font(.footnote)
-                #endif
             } else if !tv.busy {
                 Button {
                     editing = false
@@ -1103,7 +1088,6 @@ private struct RemotePanel: View {
                 .buttonStyle(.borderedProminent)
                 .foregroundStyle(.black)
                 .disabled(tv.host.isEmpty)
-                #if os(iOS)
                 Button("接続鍵と履歴を削除", role: .destructive) { confirmForget = true }
                     .font(.footnote)
                     .frame(minHeight: 44)
@@ -1113,7 +1097,6 @@ private struct RemotePanel: View {
                     } message: {
                         Text("テレビ側の許可リストは変わりません。次の接続には新しい鍵の承認が必要です。")
                     }
-                #endif
             }
         }
     }
