@@ -89,6 +89,8 @@ firetv resolve netflix:watch:12345678
 
 実際のIDを指定し、`resolve` を `open` に替えるとリンクを送信します。**YouTubeとNetflixのwatchリンクは再生が始まる可能性があります。** Netflixの通常の作品IDは詳細ページを指定します。処理先が見つかっても作品表示は保証されず、プロフィール選択やログインを求められる場合があります。
 
+`firetv playback 'youtube:架空の動画'` で、キー入力をせずに[再生状態を推定](docs/commands.md#youtubeの再生推定)できます。結果は `likely_playing` または `unknown` です。新コマンドは合成データでのみ検証しています。
+
 ### 複数の操作を一括実行する
 
 ```sh

@@ -89,6 +89,8 @@ firetv resolve netflix:watch:12345678
 
 Replace `resolve` with `open` and use a real ID to send the link. **YouTube and Netflix watch links may start playback.** A Netflix title link targets the details page. A matching handler cannot guarantee that the app will load a specific video. Profile selection or sign-in may still be required.
 
+Use `firetv playback 'youtube:Example title'` to [estimate playback](docs/commands.md#youtubeの再生推定) without sending input. It returns `likely_playing` or `unknown`. The command has only been tested with synthetic data.
+
 ### Run a sequence
 
 ```sh

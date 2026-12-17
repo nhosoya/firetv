@@ -44,3 +44,7 @@ firetv sequence tv channel:1 --after inspect
 ## Phase 6A — 動画リンクとプロフィール画面（調査中）
 
 [先行実装と検証手順](phase6a.md)を参照。送信、画面の識別、対象動画の再生を個別に評価し、観測できた条件を次の実装に使う。
+
+## Phase 6B — YouTubeの再生推定（合成データで検証済み）
+
+[playback](commands.md#youtubeの再生推定) で前面、タイトル、再生速度、対象UIDの音声を照合する。実機では許可を得たうえで、通常起動、再生例、エラー例の各観測値と目視結果を比較する。Netflixのプロフィール自動選択は保留。

@@ -18,6 +18,7 @@
 | status | 前面ウィンドウ、再開中アプリ、前面のアクティブなメディアセッション |
 | app | 前面の package、activity、source を軽量取得。wait-app でも同じ問い合わせを使用 |
 | media | 前面以外も含むアクティブなセッションを package 付きで取得。description に動画タイトルが含まれる場合がある。空配列は不明 |
+| `playback youtube:TITLE` | [YouTubeの再生推定](#youtubeの再生推定)。タイトルの一部を指定して1回観測 |
 | overview | status に power、volume、起動用別名 app（不明ならnull）を追加。UIや画像は取得しない |
 | focus | UI Automator のフォーカス要素と ui_package。要素がなければ focus はnull |
 | broadcast | VIERAの一時バナーから放送局・番組名・時間などを取得。バナーなしはnull。番組表は対象外 |
@@ -87,6 +88,26 @@ YouTubeは英数字とハイフン、アンダースコアからなる11文字�
 - `open` は同じ照会に成功した場合のみ `am start` を1回実行する。ブラウザへの切り替えや決定キーの自動送信はしない。sequence の事前検証は構文だけで、端末への問い合わせはその手順の実行時に行う。
 - `open netflix:12345678` は作品ページ、`open netflix:watch:12345678` は再生用リンク。YouTubeでも再生が始まる可能性がある。プロフィール選択、ログイン、視聴制限などはアプリ側の動作に従う。
 - resolved はリンクの登録、delivery は送信、foreground_matches は前面アプリの一致を示す。作品の表示や再生を保証しない。対象機での[確認範囲](devices.md)を参照。
+
+## YouTubeの再生推定
+
+```sh
+./bin/firetv playback 'youtube:架空の動画'
+```
+
+[Phase 6Aの比較結果](phase6a.md)をもとにした読み取り専用の推定。新コマンドは合成データで検証済み、実機未確認。リンク送信、キー入力、画像取得は行わない。TITLE は空白だけを除く1〜300文字で、改行不可。タイトルの照合は手元で行う。
+
+| JSON | 読み方 |
+|---|---|
+| `package`, `resumed`, `foreground_matches` | 前面、再開中のパッケージ、前面がYouTubeか。前面不明なら一致は null |
+| `active_sessions` | 前面に関係なく検出したYouTubeのアクティブセッション数。0でも停止とは限らない |
+| `state`, `speed`, `position_ms` | 対象セッションが1件のときの報告値。速度0でも報告が playing なら保持する。位置の変化は要求しない |
+| `title_matches` | 同じセッションの description の先頭300文字で、大文字小文字を区別して部分一致を確認。最初の「, 」より前を検索し、区切りを含む指定は先頭一致も許容する。セッションを絞れない場合や情報欠落時は null |
+| `audio_started` | YouTubeのUIDに属する現行の音声プレイヤーのうち started の件数。履歴は除外。UIDや一覧を判読できなければ null |
+
+前面がYouTubeで再開中アプリとの矛盾がなく、対象セッションが1件、タイトル一致、playing、速度が正、音声開始が1件以上のときだけ `playback` が `likely_playing` になる。他は `unknown`。各情報の取得時刻は異なる。広告、プレビュー、似たタイトルでも条件を満たすことがあり、無音や読み込み中は未確定になり得る。動画IDや画面上の再生成功は保証しない。
+
+観測が完了すれば `unknown` でも終了値0。ADB失敗や応答の区切り欠落は終了値1。`sequence` の `playback:youtube:TITLE` も観測のみで、未確定でも後続に進む。結果を見て操作を決める場合はコマンドを分ける。
 
 ## 電源と音量
 

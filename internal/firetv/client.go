@@ -29,7 +29,7 @@ var keys = map[string]int{
 }
 
 var apps = map[string]string{
-	"youtube":    "com.amazon.firetv.youtube/dev.cobalt.app.MainActivity",
+	"youtube":    youtubePackage + "/dev.cobalt.app.MainActivity",
 	"netflix":    "com.netflix.ninja/.MainActivity",
 	"primevideo": "com.amazon.firebat/com.amazon.pyrocore.IgnitionActivity",
 	"tver":       "jp.co.tver.tvapp/.tver.ui.splash.TVerSplashActivity",
@@ -51,7 +51,7 @@ func Known(cmd string) bool {
 	}
 	_, ok := keys[cmd]
 	switch cmd {
-	case "power", "volume", "connect", "apps", "launch", "search", "channel", "hdmi", "open", "resolve":
+	case "power", "volume", "connect", "apps", "launch", "search", "channel", "hdmi", "open", "resolve", "playback":
 		return true
 	}
 	return ok
@@ -208,6 +208,16 @@ func prepare(cmd string, args []string) (step, error) {
 	if cmd == "open" || cmd == "resolve" {
 		return prepareLink(cmd, args)
 	}
+	if cmd == "playback" {
+		if len(args) != 1 {
+			return step{}, errors.New("expected youtube:TITLE")
+		}
+		title, ok := strings.CutPrefix(args[0], "youtube:")
+		if !ok || strings.TrimSpace(title) == "" || !utf8.ValidString(title) || utf8.RuneCountInString(title) > 300 || strings.ContainsAny(title, "\r\n\x00") {
+			return step{}, errors.New("expected youtube:TITLE (1..300 characters)")
+		}
+		return step{cmd: cmd, arg: args[0]}, nil
+	}
 	if !Known(cmd) {
 		return step{}, errors.New("unknown command")
 	}
@@ -254,6 +264,8 @@ func (c *Client) perform(op step, out Result) error {
 		return c.readControl(cmd, out)
 	}
 	switch cmd {
+	case "playback":
+		return c.readPlayback(strings.TrimSpace(strings.TrimPrefix(op.arg, "youtube:")), out)
 	case "connect":
 		return nil
 	case "apps":

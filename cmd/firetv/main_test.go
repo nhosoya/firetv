@@ -180,3 +180,59 @@ esac
 		t.Fatal(err, code, string(trace), stdout.String(), stderr.String())
 	}
 }
+
+func TestPlaybackCLI(t *testing.T) {
+	dir := t.TempDir()
+	adb := filepath.Join(dir, "adb")
+	t.Setenv("FIRETV_ADB", adb)
+	t.Setenv("FIRETV_TARGET", "10.0.0.1:5555")
+	t.Setenv("TRACE", filepath.Join(dir, "trace"))
+	if err := os.WriteFile(adb, []byte(`#!/bin/sh
+echo "$3" >> "$TRACE"
+case "$4" in
+  *Demo*) exit 8 ;;
+  '') echo device ;;
+  'pm list packages -U com.amazon.firetv.youtube;'*)
+    echo 'package:com.amazon.firetv.youtube uid:456
+__AUDIO__
+  players:
+  AudioPlaybackConfiguration piid:7 type:AudioTrack u/pid:456/9 state:started
+  ducked players piids:
+__APP__
+mCurrentFocus=Window{x u0 com.amazon.firetv.youtube/.Main}
+__MEDIA__
+package=com.amazon.firetv.youtube
+ active=true
+ state=PlaybackState {state=3, position=647, speed=1.0}
+ metadata: size=1, description=Demo, Private, null'
+    exit "$FAIL" ;;
+  *) exit 9 ;;
+esac
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		title, fail, want string
+		code              int
+	}{
+		{"Demo", "0", "likely_playing", 0},
+		{"Demo; echo test", "0", "unknown", 0},
+		{"Demo", "1", "unknown", 1},
+	} {
+		t.Setenv("FAIL", tc.fail)
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"playback", "youtube:" + tc.title}, &stdout, &stderr)
+		var out map[string]any
+		if code != tc.code || stderr.Len() != 0 || json.Unmarshal(stdout.Bytes(), &out) != nil ||
+			out["ok"] != (code == 0) || out["playback"] != tc.want || strings.Contains(stdout.String(), "Private") {
+			t.Fatal(code, stdout.String(), stderr.String())
+		}
+		if code == 0 && (out["audio_started"] != float64(1) || out["speed"] != float64(1) || out["foreground_matches"] != true || out["title_matches"] != (tc.title == "Demo")) {
+			t.Fatal(out)
+		}
+	}
+	trace, err := os.ReadFile(os.Getenv("TRACE"))
+	if err != nil || string(trace) != strings.Repeat("get-state\nshell\n", 3) {
+		t.Fatal(string(trace), err)
+	}
+}
