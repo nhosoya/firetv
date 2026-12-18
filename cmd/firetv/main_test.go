@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -99,11 +100,29 @@ func TestSequenceValidation(t *testing.T) {
 	if err := os.WriteFile(adb, []byte("#!/bin/sh\necho called >> \"$TRACE\"\nexit 1\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("DryRunOrder", func(t *testing.T) {
+		t.Setenv("FIRETV_TARGET", "10.0.0.1:5555")
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"sequence", "home", "right:3", "select", "--dry-run"}, &stdout, &stderr)
+		var out struct {
+			DryRun bool                       `json:"dry_run"`
+			Steps  []struct{ Command string } `json:"steps"`
+		}
+		if code != 0 || stderr.Len() != 0 || json.Unmarshal(stdout.Bytes(), &out) != nil || !out.DryRun {
+			t.Fatal(code, stdout.String(), stderr.String())
+		}
+		var got []string
+		for _, step := range out.Steps {
+			got = append(got, step.Command)
+		}
+		if want := []string{"home", "right", "right", "right", "select"}; !slices.Equal(got, want) {
+			t.Fatalf("commands = %v, want %v", got, want)
+		}
+	})
 	for _, tc := range []struct {
 		args        string
 		code, steps int
 	}{
-		{"sequence home right:3 select --dry-run", 0, 5},
 		{"--dry-run sequence power:on tv channel:5 volume:3", 0, 4},
 		{"sequence home wait:1 channel:13", 1, 0},
 		{"sequence home --interval NaN", 1, 0},
