@@ -1477,7 +1477,6 @@ private struct RemotePanel: View {
     @State private var showGuide = false
     @State private var showVolume = false
     @State private var showPower = false
-    @State private var showLimitations = false
     @Environment(\.scenePhase) private var phase
     @State private var pin = ""
     @State private var confirmForget = false
@@ -1645,11 +1644,6 @@ private struct RemotePanel: View {
         } message: {
             Text("Tviaの登録番号を確認してください。次回からこの端末のキーチェーンを使います。")
         }
-        .alert("付属リモコンで使う機能", isPresented: $showLimitations) {
-            Button("閉じる") {}
-        } message: {
-            Text("Alexaへの音声送信には対応していません。チャプター移動、1.3倍再生、30秒送りはVIERAの録画再生画面で使えます。10/0は0キーを送信します。")
-        }
         .sheet(isPresented: $showVolume) {
             VolumePanel(tv: tv, shortcut: $shortcut, send: send)
                 .presentationDetents([.medium, .large])
@@ -1762,9 +1756,6 @@ private struct RemotePanel: View {
                     if tv.httpsSaved && !tv.restoringHTTPS {
                         Button("HTTPS登録を解除", role: .destructive) { tv.forgetHTTPS() }
                             .disabled(tv.busy)
-                    }
-                    Button { showLimitations = true } label: {
-                        Label("付属リモコンとの違い", systemImage: "info.circle")
                     }
                     Button(role: .destructive) { tv.stopManually() } label: {
                         Label("切断", systemImage: "wifi.slash")
