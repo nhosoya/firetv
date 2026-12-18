@@ -56,7 +56,7 @@ enum RemoteKeychain {
     }
 }
 
-// Bind the first PIN exchange to one self-signed certificate. On subsequent
+// Bind the first PIN exchange to the presented leaf certificate. On subsequent
 // connections reject changes in the TLS handshake, before sending the token.
 final class RemoteTrust: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let lock = NSLock()
@@ -206,8 +206,15 @@ final class HTTPSRemote {
     func check() async throws {
         guard token != nil else { throw HTTPSFailure.rejected }
         let data = try await request("/status", get: true)
-        guard let status = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              !status.isEmpty else { throw HTTPSFailure.invalidResponse }
+        // Validate the service response, never infer a model or individual TV from it.
+        struct Status: Decodable {
+            let platformType: String
+            let osVersion: String
+            let turnstileVersion: String
+        }
+        guard let status = try? JSONDecoder().decode(Status.self, from: data),
+              status.platformType == "android", !status.osVersion.isEmpty,
+              !status.turnstileVersion.isEmpty else { throw HTTPSFailure.invalidResponse }
     }
 
     func send(_ command: Command, hold: DirectionHold? = nil) async throws {

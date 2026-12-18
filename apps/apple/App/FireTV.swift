@@ -412,12 +412,14 @@ extension AdbConnection: TVLink {
         guard phase != .inactive, phase != lastPhase else { return }
         lastPhase = phase
         if phase == .background {
+            checkingResume = connected
             cancelRecovery()
+            cancelADBRestore()
             stopSearch()
             candidates = []
             if waitingForPIN { cancelPIN() }
             if pendingKey != nil || failed { paused = true }
-            if busy {
+            if busy || (connected && !adbReady) {
                 // Cancel outstanding work and discard queued taps before suspension.
                 disconnect()
             } else {
@@ -433,7 +435,9 @@ extension AdbConnection: TVLink {
                 // A local ADB socket can outlive the independent HTTPS service.
                 let ready = await client.isConnected()
                 let established = await client.isConnectionEstablished()
-                guard ticket == generation, foreground, !busy else { return }
+                guard ticket == generation, active else { return }
+                checkingResume = false
+                guard !busy else { return }
                 if !ready || !established {
                     disconnect()
                     startAutomaticConnection()
@@ -541,19 +545,21 @@ extension AdbConnection: TVLink {
     }
 
     private func restoreHTTPS(_ ticket: Int, allowStart: Bool = true, retryLater: Bool = true) async {
-        guard defaults != nil, ticket == generation, let client = link, !Task.isCancelled else { return }
+        guard defaults != nil, ticket == generation, !Task.isCancelled else { return }
         closeHTTPS()
         httpsNote = ""
         httpsSaved = false
         do {
             guard let candidate = try savedRemote(host) else { return }
+            guard candidate.host == host else { throw HTTPSFailure.certificate }
             httpsSaved = true
             remote = candidate
             try await HTTPSRecovery.restore(
                 current: { ticket == self.generation && self.remote === candidate },
                 check: { try await candidate.check() },
                 mayStart: {
-                    guard allowStart, self.foreground, !self.busy, ContinuousClock.now >= self.nextServiceStart,
+                    guard allowStart, self.foreground, !self.busy, self.adbReady, let client = self.link,
+                          ContinuousClock.now >= self.nextServiceStart,
                           let power = try? await client.read("dumpsys power | grep mWakefulness=") else { return false }
                     return self.foreground && !self.busy && HTTPSRecovery.awake(power)
                 },
@@ -562,11 +568,16 @@ extension AdbConnection: TVLink {
                     try await candidate.startService()
                 }
             )
+            identityConflict = false
             httpsActive = true
         } catch {
             guard ticket == generation, !Task.isCancelled else { return }
             closeHTTPS()
             httpsNote = httpsError(error)
+            if case HTTPSFailure.certificate = error {
+                identityConflict = true
+                message = httpsNote
+            }
             if retryLater && HTTPSRecovery.transient(error) {
                 // Hand over to the delayed task without cancelling our own completion.
                 recoveryTask = nil
@@ -577,7 +588,13 @@ extension AdbConnection: TVLink {
 
     // Connection maintenance never owns the command queue or its watchdog.
     func reconnectHTTPS(preserveWarning: Bool = false, lastAttempt: Bool = false) {
-        guard connected, foreground, !busy, !waitingForPIN, !restoringHTTPS else { return }
+        guard adbReady, foreground, !busy, !waitingForPIN, !restoringHTTPS else { return }
+        startHTTPSCheck(preserveWarning: preserveWarning, lastAttempt: lastAttempt)
+    }
+
+    // A successful status check authenticates the endpoint, not the TV model.
+    // Only run(.connect) can unlock controls after verifying the model.
+    private func startHTTPSCheck(preserveWarning: Bool = false, lastAttempt: Bool = false) {
         let ticket = generation
         recoveryTask?.cancel()
         let started = ContinuousClock.now
@@ -624,7 +641,7 @@ extension AdbConnection: TVLink {
     }
 
     func startHTTPSService() {
-        guard connected, !busy, !restoringHTTPS, defaults != nil, !httpsActive else { return }
+        guard adbReady, !identityConflict, !busy, !restoringHTTPS, defaults != nil, !httpsActive else { return }
         let ticket = generation
         busy = true
         recoveryTask?.cancel()
@@ -653,7 +670,7 @@ extension AdbConnection: TVLink {
     }
 
     func registerHTTPS(pin: String? = nil) {
-        guard connected, !busy, !restoringHTTPS, defaults != nil, !httpsActive else { return }
+        guard adbReady, !busy, !restoringHTTPS, defaults != nil, !httpsActive else { return }
         let ticket = generation
         busy = true
         if pin == nil {
@@ -671,6 +688,7 @@ extension AdbConnection: TVLink {
                     guard generation == ticket else { return }
                     try RemoteKeychain.save(saved, for: candidate.host)
                     httpsSaved = true
+                    identityConflict = false
                     httpsActive = true
                     httpsNote = ""
                     message = "HTTPSを登録しました"
@@ -703,6 +721,7 @@ extension AdbConnection: TVLink {
             closeHTTPS()
             httpsSaved = false
             httpsNote = ""
+            if !adbReady || identityConflict { stopManually() }
             message = "この端末のHTTPS登録を解除しました"
         } catch { message = httpsError(error) }
     }
@@ -724,7 +743,16 @@ extension AdbConnection: TVLink {
     @Published var fingerprint = ""
     @Published var current = ""
     @Published var focus = ""
-    @Published var connected = false
+    // Session authorization survives loss of one transport only while the
+    // other is authenticated. Never restore it from preferences or Bonjour.
+    @Published private var checkingResume = false
+    @Published private var verifiedHost: String?
+    @Published fileprivate(set) var adbReady = false
+    var connected: Bool { adbReady || (httpsActive && verifiedHost == host) }
+    @Published private(set) var identityConflict = false
+    @Published private(set) var restoringADB = false
+    private var adbRestoreTask: Task<Void, Never>?
+    private var pendingADB: (any TVLink)?
     @Published var busy = false
     @Published var failed = false
     @Published var volume: StreamVolume?
@@ -750,14 +778,17 @@ extension AdbConnection: TVLink {
     }
 
     func disconnect(_ error: LinkError? = nil) {
-        guard connected || busy else { return }
+        guard verifiedHost != nil || busy else { return }
         generation += 1
         quickConnect = false
+        cancelADBRestore()
+        identityConflict = false
         cancelRecovery()
         httpsSaved = false
         httpsNote = ""
         volume = nil
         sendingDirections = false
+        sendingHTTPS = false
         directions.removeAll()
         deadline?.cancel()
         if let old = link {Task {await old.close()}}
@@ -766,7 +797,9 @@ extension AdbConnection: TVLink {
         heldDirection = nil
         closeHTTPS()
         link = nil
-        connected = false
+        verifiedHost = nil
+        checkingResume = false
+        adbReady = false
         busy = false
         current = ""
         focus = ""
@@ -780,7 +813,97 @@ extension AdbConnection: TVLink {
         pendingKey = nil
     }
 
+    private func cancelADBRestore() {
+        adbRestoreTask?.cancel()
+        adbRestoreTask = nil
+        if let pendingADB { Task { await pendingADB.close() } }
+        pendingADB = nil
+        restoringADB = false
+    }
+
+    // Reattach only to the current host. Never enqueue or replay the failed key.
+    func restoreADB(delay: Duration = .zero) {
+        guard foreground, connected, httpsActive, !adbReady, !restoringADB, verifiedHost == host else { return }
+        restoringADB = true
+        let ticket = generation
+        let address = host
+        adbRestoreTask = Task {
+            defer {
+                if !Task.isCancelled && ticket == generation { cancelADBRestore() }
+            }
+            do {
+                try await Task.sleep(for: delay)
+                let (client, _) = try await makeLink(address, false)
+                guard !Task.isCancelled, ticket == generation, foreground, host == address else {
+                    await client.close()
+                    return
+                }
+                pendingADB = client
+                let timeout = Task {
+                    do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                    if ticket == generation && pendingADB === client { cancelADBRestore() }
+                }
+                defer { timeout.cancel() }
+                guard try await client.connect(timeout: 2, throwOnUnauthorised: true, useTls: false),
+                      ticket == generation, !Task.isCancelled else { return }
+                let data = try await client.read("getprop ro.product.model")
+                guard ticket == generation, !Task.isCancelled, foreground, host == address else { return }
+                guard Self.supported(data) else { disconnect(.model); return }
+                pendingADB = nil
+                link = client
+                adbReady = true
+            } catch {
+                // Keep the authenticated HTTPS session usable. Retry only on request.
+            }
+        }
+    }
+
+    private static func supported(_ data: Data) -> Bool {
+        String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "AFTTOR001"
+    }
+
+    private func loseADB() {
+        if let old = link { Task { await old.close() } }
+        link = nil
+        adbReady = false
+        generation += 1
+        deadline?.cancel()
+        directions.removeAll()
+        sendingDirections = false
+        busy = false
+        volume = nil
+        current = ""
+        focus = ""
+        if let pendingKey {
+            message = "「\(pendingKey.label)」の送達不明。再送しません。テレビ画面を確認してください"
+        } else {
+            message = "ADBが切断されました。HTTPSで操作できます"
+        }
+        pendingKey = nil
+        if automatic && !paused { restoreADB(delay: .milliseconds(200)) }
+    }
+
     private func fail(_ error: LinkError) {
+        if adbReady && sendingHTTPS && error == .timeout {
+            // Invalidate a late POST completion without tearing down verified ADB.
+            generation += 1
+            directionHold?.end()
+            directionHold = nil
+            heldDirection = nil
+            directions.removeAll()
+            sendingDirections = false
+            sendingHTTPS = false
+            closeHTTPS()
+            busy = false
+            message = pendingKey == nil ? "送信前にタイムアウトしました" : "送達不明。再送しません。テレビ画面を確認してください"
+            pendingKey = nil
+            scheduleRecovery(after: .milliseconds(300))
+            return
+        }
+        if adbReady && httpsActive && !sendingHTTPS && (error == .connection || error == .timeout) {
+            loseADB()
+            return
+        }
         let retry = quickConnect && host == history.first && automatic && !paused && foreground &&
             (error == .timeout || error == .connection)
         disconnect(error)
@@ -863,34 +986,13 @@ extension AdbConnection: TVLink {
                 guard observe || step == .app else { throw LinkError.command }
                 answer = try await client.read(args[1])
             default:
-                guard pendingKey == nil, let command = step.keyCommand, args == ["shell", command] else {
+                guard !identityConflict, pendingKey == nil, let command = step.keyCommand,
+                      args == ["shell", command] else {
                     throw LinkError.command
                 }
                 if case .tune(let show) = step, !show.live(at: .now) { throw LinkError.expired }
-                if httpsActive, let remote, let key = step.httpsCommand {
-                    try await Task.sleep(until: nextHTTPSKey, clock: .continuous)
-                    guard ticket == generation else { throw CancellationError() }
-                    // A release during validation/pacing cancelled an unsent key.
-                    if directionHold?.ended == true { throw CancellationError() }
-                    pendingKey = step
-                    do {
-                        try await remote.send(key, hold: directionHold)
-                    } catch {
-                        guard ticket == generation else { throw CancellationError() }
-                        // Never replay this key or the queued taps after a failed POST.
-                        pendingKey = nil
-                        directions.removeAll()
-                        closeHTTPS()
-                        httpsNote = httpsError(error)
-                        throw HTTPSDeliveryFailure(action: step)
-                    }
-                    guard ticket == generation else { throw CancellationError() }
-                    nextHTTPSKey = .now + .milliseconds(100)
-                    answer = Data()
-                } else {
-                    pendingKey = step
-                    answer = try await client.read(command)
-                }
+                pendingKey = step
+                answer = try await client.read(command)
             }
             guard ticket == generation else {throw CancellationError()}
             let accepted = answer.withUnsafeMutableBytes {FTReply(job,serial,$0.baseAddress,Int32($0.count))}
@@ -910,7 +1012,11 @@ extension AdbConnection: TVLink {
     }
 
     func canSend(_ action: RemoteAction) -> Bool {
-        guard lastPhase != .background, connected == (action != .connect) else { return false }
+        guard lastPhase != .background, !checkingResume, connected == (action != .connect) else { return false }
+        if action != .connect {
+            guard verifiedHost == host || defaults == nil else { return false }
+            guard !identityConflict, adbReady || (httpsActive && action.httpsCommand != nil) else { return false }
+        }
         return !busy || (sendingDirections && action.isDirection && directions.count < 4)
     }
 
@@ -950,14 +1056,57 @@ extension AdbConnection: TVLink {
         }
     }
 
-    private func sendKeys(_ first: RemoteAction, to client: any TVLink, ticket: Int) async throws {
+    static func validHTTPSAction(_ action: RemoteAction) -> Bool {
+        guard action.httpsCommand != nil, let expected = action.keyCommand else { return false }
+        var token = Array(action.rawValue.utf8CString)
+        var request = Array(expected.utf8CString)
+        return FTValidateHTTPS(&token, &request) == 1
+    }
+
+    private var sendingHTTPS = false
+
+    private func sendHTTPS(_ action: RemoteAction, command: HTTPSRemote.Command,
+                           remote: HTTPSRemote, ticket: Int) async throws {
+        guard Self.validHTTPSAction(action) else {
+            throw LinkError.command
+        }
+        sendingHTTPS = true
+        defer { if generation == ticket { sendingHTTPS = false } }
+        try await Task.sleep(until: nextHTTPSKey, clock: .continuous)
+        guard generation == ticket, self.remote === remote, httpsActive, connected,
+              !identityConflict, directionHold?.ended != true else { throw CancellationError() }
+        pendingKey = action
+        do {
+            try await remote.send(command, hold: directionHold)
+        } catch {
+            guard generation == ticket else { throw CancellationError() }
+            pendingKey = nil
+            directions.removeAll()
+            closeHTTPS()
+            if case HTTPSFailure.certificate = error { identityConflict = true }
+            httpsNote = httpsError(error)
+            throw HTTPSDeliveryFailure(action: action)
+        }
+        guard generation == ticket else { throw CancellationError() }
+        pendingKey = nil
+        nextHTTPSKey = .now + .milliseconds(100)
+    }
+
+    private func sendKeys(_ first: RemoteAction, ticket: Int) async throws {
         var action = first
         current = ""
         focus = ""
         while ticket == generation {
             watchdog(seconds: 5)
             message = "「\(action.label)」を送信中…"
-            _ = try await perform(action, client, ticket)
+            guard !identityConflict else { throw LinkError.model }
+            if httpsActive, let remote, let command = action.httpsCommand {
+                try await sendHTTPS(action, command: command, remote: remote, ticket: ticket)
+            } else if let client = link {
+                _ = try await perform(action, client, ticket)
+            } else {
+                throw LinkError.connection
+            }
             guard ticket == generation else { return }
             guard !directions.isEmpty else {
                 message = "「\(action.label)」を送信しました"
@@ -990,6 +1139,9 @@ extension AdbConnection: TVLink {
             if key == .connect {
                 let started = ContinuousClock.now
                 guard privateIPv4(host) else { throw LinkError.address }
+                let address = host
+                let parallel = !test && quickConnect && address == history.first
+                if parallel { startHTTPSCheck() }
                 let (client, identity) = try await makeLink(host, test)
                 guard generation == ticket else { await client.close(); return }
                 fingerprint = identity
@@ -1000,24 +1152,31 @@ extension AdbConnection: TVLink {
                                                throwOnUnauthorised: quickConnect, useTls: false),
                       ticket == generation else { throw LinkError.connection }
                 let data = try await client.read("getprop ro.product.model")
-                guard ticket == generation, String(decoding:data,as:UTF8.self).trimmingCharacters(in:.whitespacesAndNewlines) == "AFTTOR001" else {throw LinkError.model}
+                guard ticket == generation, address == host, Self.supported(data) else {throw LinkError.model}
                 quickConnect = false
-                connected = true
+                verifiedHost = host
+                adbReady = true
                 fingerprint = ""
                 if !test {
                     rememberHost()
-                    message = "接続しました"
+                    message = identityConflict ? httpsNote : "接続しました"
                     if ProcessInfo.processInfo.environment["TVIA_TIMING"] == "1" {
                         print("Tvia ADB ready: \(started.duration(to: .now))")
                         fflush(nil)
                     }
                     busy = false
-                    reconnectHTTPS()
+                    if !parallel { reconnectHTTPS() }
                     return
                 }
                 report("機種を確認しました")
             }
-            guard let client = link, connected else {throw LinkError.connection}
+            guard connected else { throw LinkError.connection }
+            if key.httpsCommand != nil {
+                if [.mute, .volumeUp, .volumeDown].contains(key) { volume = nil }
+                try await sendKeys(key, ticket: ticket)
+                return
+            }
+            guard let client = link else { throw LinkError.connection }
             if case .tune(let show) = key {
                 guard show.live(at: .now) else { throw LinkError.expired }
                 message = "放送種別を確認中…"
@@ -1075,10 +1234,9 @@ extension AdbConnection: TVLink {
                     return
                 }
             }
-            if [.mute, .volumeUp, .volumeDown].contains(key) { volume = nil }
             if key.keyCommand != nil {
                 if key == .sleep || key == .wake { cancelRecovery() }
-                try await sendKeys(key, to: client, ticket: ticket)
+                try await sendKeys(key, ticket: ticket)
                 if ticket == generation, key == .wake, httpsSaved {
                     closeHTTPS()
                     scheduleRecovery(after: .seconds(2))
@@ -1121,7 +1279,13 @@ extension AdbConnection: TVLink {
             guard ticket == generation else {return}
             if let failure = error as? HTTPSDeliveryFailure {
                 message = "「\(failure.action.label)」の送達不明。再送せず接続を確認します"
-                scheduleRecovery(after: .milliseconds(300), preserveWarning: true)
+                if !adbReady {
+                    let warning = "「\(failure.action.label)」の送達不明。再送せず切断しました"
+                    disconnect(.connection)
+                    message = warning
+                } else if !identityConflict {
+                    scheduleRecovery(after: .milliseconds(300), preserveWarning: true)
+                }
                 return
             }
             if error is CancellationError, directionHold != nil, pendingKey == nil {
@@ -1178,6 +1342,8 @@ private struct RemotePanel: View {
 
     private var state: String {
         if tv.searching { return tv.history.isEmpty ? "検索中" : "テレビを再検索中" }
+        if tv.identityConflict { return "証明書を確認してください" }
+        if tv.connected && !tv.adbReady { return "接続済み · HTTPSのみ" }
         if tv.failed { return "エラー・未接続" }
         if tv.connected { return tv.httpsActive ? "接続済み · HTTPS" : "接続済み · ADB" }
         return tv.busy ? "接続中" : "未接続"
@@ -1419,12 +1585,16 @@ private struct RemotePanel: View {
             if tv.connected {
                 Menu {
                     Text(tv.message)
+                    if !tv.adbReady {
+                        Button(tv.restoringADB ? "ADBに再接続中…" : "ADBに再接続") { tv.restoreADB() }
+                            .disabled(tv.restoringADB || tv.busy)
+                    }
                     if !tv.current.isEmpty { Text(tv.current) }
                     if !tv.focus.isEmpty { Text(tv.focus) }
                     Button { send(.app) } label: {
                         Label(RemoteAction.app.label, systemImage: "arrow.clockwise")
                     }
-                    .disabled(tv.busy)
+                    .disabled(!tv.canSend(.app))
                     if !tv.httpsNote.isEmpty { Text(tv.httpsNote) }
                     if tv.restoringHTTPS {
                         Text("HTTPSを確認中…")
@@ -1438,7 +1608,7 @@ private struct RemotePanel: View {
                             tv.registerHTTPS()
                         }.disabled(tv.busy)
                     }
-                    if !tv.restoringHTTPS && !tv.httpsActive && !tv.httpsNote.isEmpty {
+                    if !tv.identityConflict && !tv.restoringHTTPS && !tv.httpsActive && !tv.httpsNote.isEmpty {
                         Button("リモコンサービスを起動（テレビ復帰あり）") {
                             tv.startHTTPSService()
                         }.disabled(tv.busy)
@@ -1469,7 +1639,7 @@ private struct RemotePanel: View {
                 .accessibilityLabel("テレビの電源")
                 .accessibilityHint("復帰またはスリープを選択します")
                 .accessibilityIdentifier("remote.power")
-                .disabled(tv.busy)
+                .disabled(!tv.canSend(.wake))
                 .confirmationDialog("テレビの電源", isPresented: $showPower, titleVisibility: .visible) {
                     Button(RemoteAction.wake.label) { send(.wake) }
                     Button(RemoteAction.sleep.label, role: .destructive) { send(.sleep) }
@@ -1733,7 +1903,7 @@ private struct RemotePanel: View {
                 .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(.plain)
-        .disabled(!tv.connected || tv.busy)
+        .disabled(!tv.canSend(.volume(nil)))
     }
 
     private func fixedKeys(padWidth: CGFloat, reduced: Bool) -> some View {
@@ -1748,7 +1918,7 @@ private struct RemotePanel: View {
                                 .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
                         }
                         .buttonStyle(.plain)
-                        .disabled(!tv.connected || tv.busy)
+                        .disabled(!tv.canSend(.volume(nil)))
                         .accessibilityLabel("音量を\(shortcut)に設定")
                     }
                 }
@@ -1883,7 +2053,7 @@ private struct DirectionButton: View {
 
 @MainActor private func remotePreview(connected: Bool = false, busy: Bool = false, failed: Bool = false) -> some View {
     let tv = Television(host: "")
-    tv.connected = connected
+    tv.adbReady = connected
     tv.busy = busy
     if failed {
         tv.failed = true
@@ -2047,7 +2217,7 @@ private struct GuidePanel: View {
                 LazyVStack(alignment: .leading, spacing: 5) {
                     if guide.loading { ProgressView("番組表を取得中…") }
                     if let error = guide.error { Text(error).foregroundStyle(.orange) }
-                    if !tv.connected { Text("テレビに接続すると選局できます") }
+                    if !tv.adbReady { Text("ADB接続後に選局できます") }
                     if !guide.listings.isEmpty {
                         TimelineView(.everyMinute) { context in
                             VStack(spacing: 5) {
@@ -2107,14 +2277,14 @@ private struct GuidePanel: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(live == nil || !tv.connected || tv.busy)
+        .disabled(live == nil || !tv.canSend(.terrestrial))
         .accessibilityHint("現在放送中のチャンネルに切り替えます")
     }
 }
 
 @MainActor private func guidePreview() -> some View {
     let tv = Television(host: "")
-    tv.connected = true
+    tv.adbReady = true
     tv.message = "接続しました"
     let guide = GuideStore()
     guide.isPreview = true
@@ -2133,7 +2303,7 @@ private struct GuidePanel: View {
 
 @MainActor private func volumePreview() -> some View {
     let tv = Television(host: "")
-    tv.connected = true
+    tv.adbReady = true
     tv.volume = StreamVolume(current: 4, min: 0, max: 15, muted: false)
     return VolumePanel(tv: tv, shortcut: .constant(-1), send: { _ in }).preferredColorScheme(.dark)
 }
