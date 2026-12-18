@@ -2,9 +2,15 @@ import Foundation
 import Security
 import CryptoKit
 
+struct DIALBinding: Codable, Equatable, Sendable {
+    let location: String
+    let digest: Data
+}
+
 struct RemoteCredential: Codable, Equatable, Sendable {
     let token: String
     let certificate: Data
+    var dial: DIALBinding? = nil
 }
 
 enum HTTPSFailure: Error {
@@ -118,9 +124,11 @@ final class HTTPSRemote {
     private let trust: RemoteTrust
     private let session: URLSession
     private var token: String?
+    private(set) var credential: RemoteCredential?
 
     init(host: String, saved: RemoteCredential? = nil, configuration config: URLSessionConfiguration = .ephemeral) {
         self.host = host
+        credential = saved
         token = saved?.token
         trust = RemoteTrust(saved?.certificate)
         config.urlCache = nil
@@ -200,7 +208,9 @@ final class HTTPSRemote {
         guard !value.isEmpty, value.utf8.allSatisfy({ (33...126).contains($0) }) else { throw HTTPSFailure.rejected }
         token = value
         try await check()
-        return RemoteCredential(token: value, certificate: certificate)
+        let result = RemoteCredential(token: value, certificate: certificate)
+        credential = result
+        return result
     }
 
     func check() async throws {

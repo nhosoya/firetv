@@ -30,6 +30,9 @@ private actor StubLink: TVLink {
             while blocked && !closed { try await Task.sleep(for: .milliseconds(5)) }
             return Data(model.utf8)
         }
+        if command.hasPrefix("dumpsys window displays") {
+            return Data("mCurrentFocus=Window{abc u0 example/.Main}".utf8)
+        }
         precondition(command == RemoteAction.right.keyCommand || command == RemoteAction.wake.keyCommand)
         return Data()
     }
@@ -94,6 +97,143 @@ private actor Links {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [StatusAndKeys.self]
         return HTTPSRemote(host: host, saved: .init(token: "stub", certificate: Data(count: 32)), configuration: config)
+    }
+
+    static func dialTests(_ store: UserDefaults) async throws {
+        let host = store.stringArray(forKey: "verifiedTVAddresses")!.first!
+        let uuid = "uuid:12345678-1234-1234-1234-123456789abc"
+        let service = "urn:dial-multiscreen-org:service:dial:1"
+        let location = "http://\(host):50001/description.xml"
+        let packet = ["NOTIFY * HTTP/1.1", "NT: \(service)", "NTS: ssdp:alive",
+                      "USN: \(uuid)::\(service)", "LOCATION: \(location)", "", ""].joined(separator: "\r\n")
+        let binding = DIALIdentity.parse(packet, host: host)!
+        precondition(binding.location == location && binding.digest.count == 32)
+        for bad in ["https://\(host):50001/x.xml", "http://\(host):5555/../x.xml",
+                    "http://\(host):50001/x.xml?data", "http://\(host)@127.0.0.1:50001/x.xml",
+                    "http://192.168.1.9:50001/x.xml", "http://\(host):80/x.xml"] {
+            precondition(DIALIdentity.parse(packet.replacingOccurrences(of: location, with: bad), host: host) == nil)
+        }
+        let xml = "<root><device><manufacturer>Panasonic</manufacturer><modelName>TV-55Z95A</modelName><UDN>\(uuid)</UDN></device></root>"
+        try DIALIdentity.validate(Data(xml.utf8), digest: binding.digest)
+        for invalid in [xml.replacingOccurrences(of: "Panasonic", with: "Other"),
+                        xml.replacingOccurrences(of: "TV-55Z95A", with: "TV-55Z90A"),
+                        xml.replacingOccurrences(of: uuid, with: "uuid:" + UUID().uuidString),
+                        "<!DOCTYPE root>" + xml, xml.replacingOccurrences(of: "<device>", with: "<device><UDN>bad</UDN>")] {
+            do {
+                try DIALIdentity.validate(Data(invalid.utf8), digest: binding.digest)
+                fatalError("unexpected DIAL identity")
+            } catch is DIALIdentity.Failure {}
+        }
+        let legacy = Data(#"{"token":"stub","certificate":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}"#.utf8)
+        var credential = try JSONDecoder().decode(RemoteCredential.self, from: legacy)
+        precondition(credential.dial == nil)
+        var dial = DIALIdentity(lookup: { _, _ in }, learn: { _ in binding }, persist: { peer, old, value in
+            precondition(peer == host && old == credential && value == binding)
+            credential.dial = value
+        })
+        func saved(_ address: String) -> HTTPSRemote {
+            let config = URLSessionConfiguration.ephemeral
+            config.protocolClasses = [StatusAndKeys.self]
+            return HTTPSRemote(host: address, saved: credential, configuration: config)
+        }
+        let first = StubLink()
+        let second = StubLink()
+        let links = Links([first, second])
+        let tv = Television(defaults: store, dial: dial, makeLink: { _, _ in (await links.take(), "stub") },
+                            makeSearch: { fatalError() }, savedRemote: saved)
+        tv.sceneChanged(.active)
+        try await wait { tv.adbReady && credential.dial != nil }
+        tv.stopManually()
+        tv.submit(.connect, quick: true)
+        try await wait { tv.deferredADB && !tv.busy }
+        precondition(tv.connected && tv.canSend(.wake) && tv.canSend(.right))
+        tv.submit(.right)
+        try await wait { !tv.busy }
+        let unused = await second.timeouts
+        precondition(unused.isEmpty && !tv.adbReady && StatusAndKeys.drain() == ["action=dpad_right"])
+        tv.submit(.wake)
+        tv.submit(.wake)
+        try await wait { !tv.busy }
+        let sent = await second.commands
+        precondition(tv.adbReady && sent == ["getprop ro.product.model", RemoteAction.wake.keyCommand!])
+        tv.stopManually()
+
+        let lateLink = StubLink()
+        await lateLink.blockModel(true)
+        let late = Television(defaults: store, dial: dial, makeLink: { _, _ in (lateLink, "stub") },
+                              makeSearch: { fatalError() }, savedRemote: saved)
+        late.sceneChanged(.active)
+        try await wait { late.deferredADB && !late.busy }
+        late.submit(.wake)
+        try await wait { !late.busy }
+        precondition(late.restoringADB && late.canSend(.right) && !late.canSend(.wake))
+        await lateLink.blockModel(false)
+        try await wait { late.adbReady }
+        let lateCommands = await lateLink.commands
+        precondition(lateCommands == ["getprop ro.product.model"])
+        late.stopManually()
+
+        let readLink = StubLink()
+        await readLink.blockModel(true)
+        let read = Television(defaults: store, dial: dial, makeLink: { _, _ in (readLink, "stub") },
+                              makeSearch: { fatalError() }, savedRemote: saved)
+        read.sceneChanged(.active)
+        try await wait { read.deferredADB && !read.busy }
+        read.submit(.app)
+        try await Task.sleep(for: .milliseconds(900))
+        await readLink.blockModel(false)
+        try await wait { !read.busy }
+        precondition(read.adbReady && read.current == "example")
+        read.stopManually()
+
+        let wrong = StubLink(model: "other")
+        let other = Television(defaults: store, dial: dial, makeLink: { _, _ in (wrong, "stub") },
+                               makeSearch: { fatalError() }, savedRemote: saved)
+        other.sceneChanged(.active)
+        try await wait { other.deferredADB && !other.busy }
+        other.submit(.wake)
+        try await wait { other.failed }
+        let wrongCommands = await wrong.commands
+        precondition(wrongCommands == ["getprop ro.product.model"] && !other.connected)
+
+        let onlyHTTPS = Television(defaults: store, dial: dial, makeLink: { _, _ in fatalError() },
+                                   makeSearch: { fatalError() }, savedRemote: saved)
+        onlyHTTPS.sceneChanged(.active)
+        try await wait { onlyHTTPS.deferredADB && !onlyHTTPS.busy }
+        onlyHTTPS.sceneChanged(.background)
+        precondition(!onlyHTTPS.connected && !onlyHTTPS.deferredADB)
+        onlyHTTPS.sceneChanged(.active)
+        try await wait { onlyHTTPS.deferredADB && !onlyHTTPS.busy }
+        onlyHTTPS.submit(.left)
+        onlyHTTPS.submit(.right)
+        try await wait { !onlyHTTPS.busy }
+        precondition(!onlyHTTPS.connected && onlyHTTPS.failed && StatusAndKeys.drain() == ["action=dpad_left"])
+
+        dial.lookup = { _, _ in throw DIALIdentity.Failure.mismatch }
+        let conflict = Television(defaults: store, dial: dial, makeLink: { _, _ in fatalError() },
+                                  makeSearch: { fatalError() }, savedRemote: saved)
+        conflict.sceneChanged(.active)
+        try await wait { conflict.failed }
+        precondition(!conflict.connected && !conflict.canSend(.right))
+        dial.lookup = { _, _ in
+            // Simulate a read that cannot be cancelled immediately.
+            try await Task.detached { try await Task.sleep(for: .seconds(2)) }.value
+        }
+        let slow = Television(defaults: store, dial: dial, makeLink: { _, _ in (StubLink(), "stub") },
+                              makeSearch: { fatalError() }, savedRemote: saved)
+        let start = ContinuousClock.now
+        slow.sceneChanged(.active)
+        try await wait { slow.adbReady }
+        precondition(start.duration(to: .now) < .seconds(1))
+        precondition(!slow.deferredADB)
+        slow.stopManually()
+        let cancelled = Television(defaults: store, dial: dial, makeLink: { _, _ in fatalError() },
+                                   makeSearch: { fatalError() }, savedRemote: saved)
+        cancelled.sceneChanged(.active)
+        try await Task.sleep(for: .milliseconds(30))
+        cancelled.stopManually()
+        try await Task.sleep(for: .milliseconds(220))
+        precondition(!cancelled.connected && !cancelled.busy)
     }
 
     static func routing(_ store: UserDefaults) async throws {
@@ -198,6 +338,7 @@ private actor Links {
         let link = StubLink()
         let historyKey = "verifiedTVAddresses"
         store.set([last, "192.168.1.20"], forKey: historyKey)
+        try await dialTests(store)
         try await routing(store)
         let tv = Television(defaults: store, makeLink: { host, _ in
             precondition(host == last)
