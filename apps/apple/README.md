@@ -4,6 +4,20 @@ SwiftUIとGoコアを使用するmacOS・iOS・iPadOS向けの検証用アプリ
 
 アプリ名は Tvia、バンドルIDは `com.nhosoya.tvia`。旧版の FireTV とは別のアプリとしてインストールされ、接続履歴やADB鍵は引き継がない。Xcodeのプロジェクト名とスキーム名は FireTV のまま。
 
+## Apple CIとローカル検証
+
+[Appleワークフロー](../../.github/workflows/apple.yml) はAppleアプリ、Goブリッジ、internal、Goモジュール、ビルドスクリプト、Apple CI設定とActionsロックの変更を含むPRとmainへのpushで実行する。Actions画面からも手動実行できる。CIはmacos-26、Xcode 26.6、go.mod指定のGoを使用する。
+
+Apple Silicon Macでリポジトリのルートから同じ検証を実行する。Xcodeの場所は `DEVELOPER_DIR` で変更できる。初回はSwiftPMの依存取得にネットワーク接続が必要。
+
+```sh
+./scripts/check-apple.sh
+```
+
+XCFrameworkを再生成し、macOSとiOS Simulator向けに署名なしでビルドする。アプリは起動しない。macOS上でConnectionTests（自己診断7項目を含む）、GuideTimeTests、HTTPSRemoteTests、RemoteActionTests、VIERATunerTestsを合成データで実行する。実機、署名用チーム、テレビの認証情報は不要。
+
+新しいテストは `Tests/*Tests.swift` に置き、スクリプトの `case` にコンパイル手順を追加する。未登録のテストがあればCIは失敗する。
+
 ## ビルド
 
 リポジトリのルートで実行。Goのコードを変更した場合も最初のビルド手順を繰り返す。生成したXCFrameworkはGitに含めない。
