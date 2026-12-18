@@ -149,3 +149,14 @@ func FTRelease(id C.ulonglong) {
 	}
 }
 func main() {}
+
+// FTValidateHTTPS checks a single operation. Both strings are borrowed only
+// during this call. No job is created and no transport is invoked.
+//
+//export FTValidateHTTPS
+func FTValidateHTTPS(token, expected *C.char) C.int {
+	if token != nil && expected != nil && firetv.ValidateHTTPS(C.GoString(token), C.GoString(expected)) {
+		return 1
+	}
+	return 0
+}

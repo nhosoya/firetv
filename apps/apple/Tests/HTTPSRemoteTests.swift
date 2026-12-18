@@ -63,7 +63,9 @@ private final class Stub: URLProtocol, @unchecked Sendable {
         case "/v1/FireTV/status":
             precondition(url.scheme == "https" && url.port == 8080 && request.httpMethod == "GET")
             if token == "expired" { code = 403 }
-            else if token == "valid" { body = #"{"osVersion":"test"}"# }
+            else if token == "valid" { body = #"{"platformType":"android","osVersion":"test","turnstileVersion":"test"}"# }
+            else if token == "error" { body = #"{"error":"denied"}"# }
+            else if token == "other" { body = #"{"platformType":"other","osVersion":"1","turnstileVersion":"2"}"# }
             else { precondition(token == "malformed") }
         default:
             precondition(token == "valid")
@@ -127,14 +129,14 @@ private final class Stub: URLProtocol, @unchecked Sendable {
         ].map { "/v1/FireTV/app/" + $0 })
         try await holds(remote)
         try await recovery()
-        for value in ["expired", "malformed"] {
+        for value in ["expired", "malformed", "error", "other"] {
             let invalid = session(value)
             defer { invalid.close() }
             do {
                 try await invalid.check()
                 fatalError("unexpected authentication")
             } catch HTTPSFailure.rejected where value == "expired" {
-            } catch HTTPSFailure.invalidResponse where value == "malformed" {}
+            } catch HTTPSFailure.invalidResponse where value != "expired" {}
         }
         print("HTTPS remote tests passed")
     }
