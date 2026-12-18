@@ -5,7 +5,10 @@ import Network
 import CryptoKit
 import Security
 
-@main struct Tvia: App {
+#if !CONNECTION_TESTS
+@main
+#endif
+struct Tvia: App {
     var body: some Scene {
         WindowGroup {
             TabView {
@@ -190,7 +193,12 @@ struct TVCandidate: Hashable {
     }
 }
 
-@MainActor private final class FireTVSearch: NSObject, @preconcurrency NetServiceBrowserDelegate,
+@MainActor protocol TVSearch: AnyObject {
+    func start(_ finish: @escaping ([TVCandidate], Bool) -> Void)
+    func cancel()
+}
+
+@MainActor private final class FireTVSearch: NSObject, TVSearch, @preconcurrency NetServiceBrowserDelegate,
                                           NetServiceDelegate {
     private let browser = NetServiceBrowser()
     private var services: [NetService] = []
@@ -256,11 +264,36 @@ struct TVCandidate: Hashable {
     }
 }
 
+protocol TVLink: Actor {
+    func connect(timeout: TimeInterval, throwOnUnauthorised: Bool, useTls: Bool) async throws -> Bool
+    func isConnectionEstablished() -> Bool
+    func isConnected() -> Bool
+    func read(_ command: String) async throws -> Data
+    func close() async
+}
+
+extension AdbConnection: TVLink {
+    func read(_ command: String) async throws -> Data {
+        let stream = try await open(destination:"exec:"+command)
+        var data = Data()
+        do {
+            while true {
+                let chunk = try await stream.read()
+                if chunk.isEmpty {break}
+                guard data.count + chunk.count <= 4*1024*1024 else {throw LinkError.command}
+                data.append(chunk)
+            }
+        } catch ADBError.streamClosed {}
+        guard isConnectionEstablished() else {throw LinkError.connection}
+        return data
+    }
+}
+
 @MainActor final class Television: ObservableObject {
     #if os(macOS)
-    private static let deviceName = "Tvia-Mac"
+    private nonisolated static let deviceName = "Tvia-Mac"
     #else
-    private static let deviceName = "Tvia-iPhone"
+    private nonisolated static let deviceName = "Tvia-iPhone"
     #endif
 
     @Published var host: String
@@ -269,7 +302,29 @@ struct TVCandidate: Hashable {
     private let defaults: UserDefaults?
     private static let historyKey = "verifiedTVAddresses"
 
-    init(host: String? = nil, defaults: UserDefaults? = nil) {
+    typealias LinkFactory = @Sendable (String, Bool) async throws -> (any TVLink, String)
+    private let makeLink: LinkFactory
+    private let makeSearch: () -> any TVSearch
+    private let savedRemote: (String) throws -> HTTPSRemote?
+
+    // Key generation and Keychain access must not delay the first frame.
+    private nonisolated static func openLink(host: String, test: Bool) async throws -> (any TVLink, String) {
+        let pair = try test ? KeyPair.generate() : RemoteIdentity.loadOrCreate()
+        let pub = try AndroidPubkey.encode(publicKey: pair.publicKey)
+        let fingerprint = Insecure.MD5.hash(data: pub).map { String(format: "%02X", $0) }.joined(separator: ":")
+        let client = AdbConnection(host: host, port: 5555, keyPair: pair, api: 30, deviceName: deviceName)
+        return (client, fingerprint)
+    }
+
+    init(host: String? = nil, defaults: UserDefaults? = nil,
+         makeLink: @escaping LinkFactory = Television.openLink,
+         makeSearch: @escaping () -> any TVSearch = { FireTVSearch() },
+         savedRemote: @escaping (String) throws -> HTTPSRemote? = { host in
+             try RemoteKeychain.load(host).map { HTTPSRemote(host: host, saved: $0) }
+         }) {
+        self.makeLink = makeLink
+        self.makeSearch = makeSearch
+        self.savedRemote = savedRemote
         // Explicit hosts (including previews and tests) never touch real preferences.
         let store = defaults ?? (host == nil ? UserDefaults.standard : nil)
         let saved = store?.stringArray(forKey: Self.historyKey) ?? []
@@ -285,6 +340,7 @@ struct TVCandidate: Hashable {
         didSet {
             defaults?.set(automatic, forKey: "autoConnect")
             if !automatic {
+                if quickConnect { stopManually() }
                 stopSearch()
             } else {
                 paused = false
@@ -294,7 +350,7 @@ struct TVCandidate: Hashable {
     private var paused = false
     @Published private var lastPhase: ScenePhase?
     private var active: Bool { lastPhase == .active }
-    private var search: FireTVSearch?
+    private var search: (any TVSearch)?
 
     func stopSearch() {
         search?.cancel()
@@ -303,37 +359,36 @@ struct TVCandidate: Hashable {
         searching = false
     }
 
-    func discover(auto: Bool) {
+    func discover(auto: Bool, excluding failedHost: String? = nil) {
         guard !searching, !busy, !connected, active, defaults != nil else { return }
-        let finder = FireTVSearch()
+        let finder = makeSearch()
         search = finder
         candidates = []
         searching = true
         failed = false
-        message = "同じネットワークのFire TVを検索中…"
-        finder.start { [weak self] results, incomplete in
-            self?.finishSearch(results, incomplete: incomplete, auto: auto)
+        message = failedHost == nil ? "同じネットワークのFire TVを検索中…" : "前回のIPに接続できません。テレビを探しています"
+        finder.start { [weak self, weak finder] results, incomplete in
+            guard let finder, self?.search === finder else { return }
+            self?.finishSearch(results, incomplete: incomplete, auto: auto, excluding: failedHost)
         }
     }
 
-    private func finishSearch(_ results: [TVCandidate], incomplete: Bool, auto: Bool) {
+    private func finishSearch(_ results: [TVCandidate], incomplete: Bool, auto: Bool, excluding failedHost: String?) {
         guard searching, active, !busy, !connected else { return }
         searching = false
         search = nil
         candidates = results
         let savedID = defaults?.data(forKey: "verifiedBonjourID")
         if auto, automatic, !paused, !incomplete {
-            if let match = TVCandidate.automatic(results, savedID: savedID, previous: history.first) {
-                choose(match)
+            if let match = TVCandidate.automatic(results, savedID: savedID, previous: history.first),
+               match.host != failedHost {
+                host = match.host
+                submit(.connect, quick: failedHost != nil)
                 return
             }
-            // Some TVs never advertise WhisperPlay. Use only the last verified
-            // manual address, never walk the history or try other LAN hosts.
-            if results.isEmpty, savedID == nil, let last = history.first, privateIPv4(last) {
-                host = last
-                submit(.connect)
-                return
-            }
+        }
+        if failedHost != nil {
+            failed = true
         }
         if !results.isEmpty {
             message = "接続するテレビを選んでください"
@@ -357,7 +412,7 @@ struct TVCandidate: Hashable {
         guard phase != .inactive, phase != lastPhase else { return }
         lastPhase = phase
         if phase == .background {
-            recoveryTask?.cancel()
+            cancelRecovery()
             stopSearch()
             candidates = []
             if waitingForPIN { cancelPIN() }
@@ -382,7 +437,7 @@ struct TVCandidate: Hashable {
                 if !ready || !established {
                     disconnect()
                     startAutomaticConnection()
-                } else if httpsSaved {
+                } else {
                     reconnectHTTPS()
                 }
             }
@@ -398,11 +453,15 @@ struct TVCandidate: Hashable {
             return
         }
         #if !targetEnvironment(simulator)
-        guard automatic, !paused, !failed, environment["XCODE_RUNNING_FOR_PREVIEWS"] != "1",
+        guard defaults != nil, automatic, !paused, !failed, environment["XCODE_RUNNING_FOR_PREVIEWS"] != "1",
               environment["XCTestConfigurationFilePath"] == nil else { return }
+        guard !connected, !busy, !searching else { return }
         if let configured = environment["FIRETV_HOST"] {
             host = configured
             submit(.connect)
+        } else if let last = history.first, privateIPv4(last) {
+            host = last
+            submit(.connect, quick: true)
         } else {
             discover(auto: true)
         }
@@ -446,6 +505,9 @@ struct TVCandidate: Hashable {
     private var remote: HTTPSRemote?
     private var foreground = false
     private var nextServiceStart = ContinuousClock.now
+    @Published private(set) var restoringHTTPS = false
+    private var quickConnect = false
+    var needsApproval: Bool { !quickConnect && !fingerprint.isEmpty }
     private var recoveryTask: Task<Void, Never>?
     private var nextHTTPSKey = ContinuousClock.now
 
@@ -469,24 +531,31 @@ struct TVCandidate: Hashable {
         }
     }
 
-    private func restoreHTTPS(_ ticket: Int, allowStart: Bool = true, retryLater: Bool = true) async {
-        guard defaults != nil, ticket == generation, let client = link else { return }
+    private func cancelRecovery() {
         recoveryTask?.cancel()
+        recoveryTask = nil
+        if restoringHTTPS {
+            restoringHTTPS = false
+            closeHTTPS()
+        }
+    }
+
+    private func restoreHTTPS(_ ticket: Int, allowStart: Bool = true, retryLater: Bool = true) async {
+        guard defaults != nil, ticket == generation, let client = link, !Task.isCancelled else { return }
         closeHTTPS()
         httpsNote = ""
         httpsSaved = false
         do {
-            guard let saved = try RemoteKeychain.load(host) else { return }
+            guard let candidate = try savedRemote(host) else { return }
             httpsSaved = true
-            let candidate = HTTPSRemote(host: host, saved: saved)
             remote = candidate
             try await HTTPSRecovery.restore(
                 current: { ticket == self.generation && self.remote === candidate },
                 check: { try await candidate.check() },
                 mayStart: {
-                    guard allowStart, self.foreground, ContinuousClock.now >= self.nextServiceStart,
-                          let power = try? await self.read(client, "dumpsys power | grep mWakefulness=") else { return false }
-                    return self.foreground && HTTPSRecovery.awake(power)
+                    guard allowStart, self.foreground, !self.busy, ContinuousClock.now >= self.nextServiceStart,
+                          let power = try? await client.read("dumpsys power | grep mWakefulness=") else { return false }
+                    return self.foreground && !self.busy && HTTPSRecovery.awake(power)
                 },
                 start: {
                     self.nextServiceStart = .now + .seconds(60)
@@ -495,37 +564,51 @@ struct TVCandidate: Hashable {
             )
             httpsActive = true
         } catch {
-            guard ticket == generation else { return }
+            guard ticket == generation, !Task.isCancelled else { return }
             closeHTTPS()
             httpsNote = httpsError(error)
             if retryLater && HTTPSRecovery.transient(error) {
+                // Hand over to the delayed task without cancelling our own completion.
+                recoveryTask = nil
                 scheduleRecovery(after: .seconds(10), lastAttempt: true)
             }
         }
     }
 
-    // Serialize recovery with remote commands and explicit registration.
+    // Connection maintenance never owns the command queue or its watchdog.
     func reconnectHTTPS(preserveWarning: Bool = false, lastAttempt: Bool = false) {
-        guard connected, foreground, httpsSaved, !busy, !waitingForPIN else { return }
+        guard connected, foreground, !busy, !waitingForPIN, !restoringHTTPS else { return }
         let ticket = generation
-        busy = true
-        Task {
-            guard ticket == generation else { return }
-            watchdog(seconds: 20)
+        recoveryTask?.cancel()
+        let started = ContinuousClock.now
+        let previousMessage = message
+        restoringHTTPS = true
+        closeHTTPS()
+        recoveryTask = Task {
+            guard ticket == generation, !Task.isCancelled else { return }
+            // Bound status recovery independently of the foreground command deadline.
+            let timeout = Task {
+                do { try await Task.sleep(for: .seconds(20)) } catch { return }
+                guard ticket == generation, restoringHTTPS else { return }
+                cancelRecovery()
+                httpsNote = "HTTPS接続がタイムアウトしました"
+            }
+            defer { timeout.cancel() }
             await restoreHTTPS(ticket, retryLater: !lastAttempt)
-            guard ticket == generation else { return }
-            deadline?.cancel()
-            busy = false
-            if preserveWarning {
+            guard ticket == generation, !Task.isCancelled else { return }
+            restoringHTTPS = false
+            if httpsActive && ProcessInfo.processInfo.environment["TVIA_TIMING"] == "1" {
+                print("Tvia HTTPS ready: \(started.duration(to: .now))")
+                fflush(nil)
+            }
+            if preserveWarning && message == previousMessage {
                 message = httpsActive ? "HTTPS復旧。直前の操作は再送していません" : "直前の操作は送達不明。ADBを使用中"
-            } else {
-                message = httpsActive ? "HTTPSに接続しました" : httpsNote + "。ADBを使用中"
             }
         }
     }
 
     private func scheduleRecovery(after delay: Duration, preserveWarning: Bool = false, lastAttempt: Bool = false) {
-        recoveryTask?.cancel()
+        cancelRecovery()
         let ticket = generation
         recoveryTask = Task {
             do { try await Task.sleep(for: delay) } catch { return }
@@ -541,7 +624,7 @@ struct TVCandidate: Hashable {
     }
 
     func startHTTPSService() {
-        guard connected, !busy, defaults != nil, !httpsActive else { return }
+        guard connected, !busy, !restoringHTTPS, defaults != nil, !httpsActive else { return }
         let ticket = generation
         busy = true
         recoveryTask?.cancel()
@@ -570,7 +653,7 @@ struct TVCandidate: Hashable {
     }
 
     func registerHTTPS(pin: String? = nil) {
-        guard connected, !busy, defaults != nil, !httpsActive else { return }
+        guard connected, !busy, !restoringHTTPS, defaults != nil, !httpsActive else { return }
         let ticket = generation
         busy = true
         if pin == nil {
@@ -613,7 +696,7 @@ struct TVCandidate: Hashable {
     }
 
     func forgetHTTPS() {
-        guard !busy, connected else { return }
+        guard !busy, !restoringHTTPS, connected else { return }
         do {
             try RemoteKeychain.forget(host)
             recoveryTask?.cancel()
@@ -651,7 +734,7 @@ struct TVCandidate: Hashable {
     @Published private(set) var heldDirection: RemoteAction?
     private struct HTTPSDeliveryFailure: Error { let action: RemoteAction }
     private var pendingKey: RemoteAction?
-    private var link: AdbConnection?
+    private var link: (any TVLink)?
     private var generation = 0
     private var deadline: Task<Void,Never>?
     private var tapped = false
@@ -669,7 +752,10 @@ struct TVCandidate: Hashable {
     func disconnect(_ error: LinkError? = nil) {
         guard connected || busy else { return }
         generation += 1
-        recoveryTask?.cancel()
+        quickConnect = false
+        cancelRecovery()
+        httpsSaved = false
+        httpsNote = ""
         volume = nil
         sendingDirections = false
         directions.removeAll()
@@ -694,30 +780,22 @@ struct TVCandidate: Hashable {
         pendingKey = nil
     }
 
+    private func fail(_ error: LinkError) {
+        let retry = quickConnect && host == history.first && automatic && !paused && foreground &&
+            (error == .timeout || error == .connection)
+        disconnect(error)
+        if retry { discover(auto: true, excluding: host) }
+    }
+
     func watchdog(seconds: Int) {
         deadline?.cancel()
         deadline = Task {
             do {try await Task.sleep(for:.seconds(seconds))} catch {return}
-            disconnect(.timeout)
+            fail(.timeout)
         }
     }
 
-    private func read(_ client: AdbConnection, _ command: String) async throws -> Data {
-        let stream = try await client.open(destination:"exec:"+command)
-        var data = Data()
-        do {
-            while true {
-                let chunk = try await stream.read()
-                if chunk.isEmpty {break}
-                guard data.count + chunk.count <= 4*1024*1024 else {throw LinkError.command}
-                data.append(chunk)
-            }
-        } catch ADBError.streamClosed {}
-        guard await client.isConnectionEstablished() else {throw LinkError.connection}
-        return data
-    }
-
-    private func perform(_ step: RemoteAction, _ client: AdbConnection, _ ticket: Int, observe: Bool = false) async throws -> Event.Result {
+    private func perform(_ step: RemoteAction, _ client: any TVLink, _ ticket: Int, observe: Bool = false) async throws -> Event.Result {
         var tokens = [step.rawValue]
         if observe && step != .app {
             tokens += [step == .home ? "wait:2" : "wait:0.5", "app", "focus"]
@@ -770,20 +848,20 @@ struct TVCandidate: Hashable {
                 // The app query checks standby when no foreground window exists.
                 guard step == .app, !powerRead else { throw LinkError.command }
                 powerRead = true
-                answer = try await read(client, "dumpsys power | grep mWakefulness=")
+                answer = try await client.read("dumpsys power | grep mWakefulness=")
             case ["shell", RemoteAction.volumeCommand + " --get"]:
                 guard step == .volume(nil), !volumeRead else { throw LinkError.command }
                 volumeRead = true
-                answer = try await read(client, args[1])
+                answer = try await client.read(args[1])
             case ["shell", "dumpsys audio | sed -n '/^- STREAM_MUSIC:/,/^-/p'"]:
                 guard case .volume = step, volumeRead || pendingKey == step else { throw LinkError.command }
-                answer = try await read(client, args[1])
+                answer = try await client.read(args[1])
             case ["exec-out","uiautomator","dump","/dev/tty"]:
                 guard observe else { throw LinkError.command }
-                answer = try await read(client,"uiautomator dump /dev/tty")
+                answer = try await client.read("uiautomator dump /dev/tty")
             case ["shell", "dumpsys window displays | grep 'mCurrentFocus=Window' || { dumpsys window | grep mCurrentFocus; dumpsys activity activities | grep mResumedActivity; true; }"]:
                 guard observe || step == .app else { throw LinkError.command }
-                answer = try await read(client, args[1])
+                answer = try await client.read(args[1])
             default:
                 guard pendingKey == nil, let command = step.keyCommand, args == ["shell", command] else {
                     throw LinkError.command
@@ -811,7 +889,7 @@ struct TVCandidate: Hashable {
                     answer = Data()
                 } else {
                     pendingKey = step
-                    answer = try await read(client, command)
+                    answer = try await client.read(command)
                 }
             }
             guard ticket == generation else {throw CancellationError()}
@@ -846,9 +924,12 @@ struct TVCandidate: Hashable {
     }
 
     // Reserve the first tap synchronously so rapid taps cannot race to start two jobs.
-    func submit(_ action: RemoteAction) {
+    func submit(_ action: RemoteAction, quick: Bool = false) {
         guard canSend(action) else { return }
         if action == .connect {
+            if quick && host == history.first { candidates = [] }
+            quickConnect = quick
+            failed = false
             stopSearch()
             paused = false
         }
@@ -869,7 +950,7 @@ struct TVCandidate: Hashable {
         }
     }
 
-    private func sendKeys(_ first: RemoteAction, to client: AdbConnection, ticket: Int) async throws {
+    private func sendKeys(_ first: RemoteAction, to client: any TVLink, ticket: Int) async throws {
         var action = first
         current = ""
         focus = ""
@@ -907,24 +988,33 @@ struct TVCandidate: Hashable {
         }
         do {
             if key == .connect {
+                let started = ContinuousClock.now
                 guard privateIPv4(host) else { throw LinkError.address }
-                let pair = try test ? KeyPair.generate() : RemoteIdentity.loadOrCreate()
-                let pub = try AndroidPubkey.encode(publicKey:pair.publicKey)
-                fingerprint = Insecure.MD5.hash(data:pub).map{String(format:"%02X",$0)}.joined(separator:":")
-                let client = AdbConnection(host:host,port:5555,keyPair:pair,api:30,deviceName:Self.deviceName)
+                let (client, identity) = try await makeLink(host, test)
+                guard generation == ticket else { await client.close(); return }
+                fingerprint = identity
                 link = client
-                watchdog(seconds:180)
-                message = "接続中です。テレビに確認が出たら指紋を照合してください"
-                guard try await client.connect(timeout:160),ticket == generation else {throw LinkError.connection}
-                let data = try await read(client,"getprop ro.product.model")
+                watchdog(seconds: quickConnect ? 3 : 180)
+                message = quickConnect ? "前回のテレビに接続中…" : "接続中です。テレビに確認が出たら指紋を照合してください"
+                guard try await client.connect(timeout: quickConnect ? 2 : 160,
+                                               throwOnUnauthorised: quickConnect, useTls: false),
+                      ticket == generation else { throw LinkError.connection }
+                let data = try await client.read("getprop ro.product.model")
                 guard ticket == generation, String(decoding:data,as:UTF8.self).trimmingCharacters(in:.whitespacesAndNewlines) == "AFTTOR001" else {throw LinkError.model}
-                if !test {
-                    rememberHost()
-                    await restoreHTTPS(ticket)
-                    guard ticket == generation else { return }
-                }
+                quickConnect = false
                 connected = true
                 fingerprint = ""
+                if !test {
+                    rememberHost()
+                    message = "接続しました"
+                    if ProcessInfo.processInfo.environment["TVIA_TIMING"] == "1" {
+                        print("Tvia ADB ready: \(started.duration(to: .now))")
+                        fflush(nil)
+                    }
+                    busy = false
+                    reconnectHTTPS()
+                    return
+                }
                 report("機種を確認しました")
             }
             guard let client = link, connected else {throw LinkError.connection}
@@ -934,7 +1024,7 @@ struct TVCandidate: Hashable {
                 current = ""
                 focus = ""
                 watchdog(seconds: 8)
-                let tuner = try await read(client, VIERATuner.query)
+                let tuner = try await client.read(VIERATuner.query)
                 guard generation == ticket else { return }
                 guard show.live(at: .now) else { throw LinkError.expired }
                 if !VIERATuner.isWatchingTerrestrial(tuner) {
@@ -987,8 +1077,8 @@ struct TVCandidate: Hashable {
             }
             if [.mute, .volumeUp, .volumeDown].contains(key) { volume = nil }
             if key.keyCommand != nil {
+                if key == .sleep || key == .wake { cancelRecovery() }
                 try await sendKeys(key, to: client, ticket: ticket)
-                if key == .sleep { recoveryTask?.cancel() }
                 if ticket == generation, key == .wake, httpsSaved {
                     closeHTTPS()
                     scheduleRecovery(after: .seconds(2))
@@ -1025,7 +1115,7 @@ struct TVCandidate: Hashable {
             if test {
                 report("実機テスト完了")
             } else {
-                message = key == .connect ? (httpsNote.isEmpty ? "接続しました" : httpsNote + "。ADBを使用中") : "前面アプリ：\(current)"
+                message = "前面アプリ：\(current)"
             }
         } catch {
             guard ticket == generation else {return}
@@ -1046,7 +1136,12 @@ struct TVCandidate: Hashable {
                 message = LinkError.volume.localizedDescription
                 return
             }
-            disconnect(error as? LinkError ?? .connection)
+            if case ADBError.authenticationFailed = error {
+                disconnect(.connection)
+                message = "再認証が必要です。接続設定から接続し、テレビと指紋を照合してください"
+                return
+            }
+            fail(error as? LinkError ?? .connection)
         }
     }
 }
@@ -1067,6 +1162,7 @@ private struct RemotePanel: View {
     @ObservedObject var tv: Television
     let send: (RemoteAction) -> Void
     @State private var panel = Panel.numbers
+    @State private var showConnection = false
     @State private var showTools = false
     @AppStorage("remoteFavoriteApp") private var favoriteApp = ""
     @StateObject private var guide = GuideStore()
@@ -1081,6 +1177,7 @@ private struct RemotePanel: View {
     @FocusState private var editing: Bool
 
     private var state: String {
+        if tv.searching { return tv.history.isEmpty ? "検索中" : "テレビを再検索中" }
         if tv.failed { return "エラー・未接続" }
         if tv.connected { return tv.httpsActive ? "接続済み · HTTPS" : "接続済み · ADB" }
         return tv.busy ? "接続中" : "未接続"
@@ -1122,24 +1219,30 @@ private struct RemotePanel: View {
         return 0
     }
 
-    private var connecting: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "tv").font(.system(size: 44, weight: .medium))
-                .accessibilityHidden(true)
-            HStack(spacing: 12) {
-                ProgressView().controlSize(.small).accessibilityHidden(true)
-                Text(tv.searching ? "Fire TVを検索中" : "Fire TVに接続中").font(.title3.bold())
+    private var connectionSettings: some View {
+        VStack {
+            HStack {
+                Text("接続設定").font(.title2.bold())
+                Spacer()
+                Button("閉じる") { showConnection = false }.frame(minHeight: 44)
             }
-            Text(tv.message).font(.callout).foregroundStyle(.secondary)
-                .accessibilityIdentifier("remote.status")
-            if !tv.fingerprint.isEmpty { fingerprintDetails }
-            Button("中止") { tv.stopManually() }
-                .buttonStyle(.bordered)
-                .frame(minWidth: 88, minHeight: 44)
+            ScrollView {
+                Text(tv.message)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom)
+                if tv.busy {
+                    Button("中止") { tv.stopManually() }.frame(minHeight: 44)
+                }
+                connection
+            }
+            .scrollDismissesKeyboard(.interactively)
         }
-        .multilineTextAlignment(.center)
-        .padding(20)
-        .frame(maxWidth: 400)
+        .padding()
+        .frame(maxWidth: 460)
+        #if os(macOS)
+        .frame(width: 380, height: 500)
+        #endif
+        .tint(.mint)
     }
 
     var body: some View {
@@ -1152,7 +1255,7 @@ private struct RemotePanel: View {
             let compact = !across && fold == nil && size.height < 665
             let layout = across ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             let clearance = topClearance(in: geometry, width: across ? split : size.width)
-            if tv.connected {
+            Group {
                 let shortGuide = compact && showGuide
                 let first = max(0, shortGuide ? size.height - 234 : compact ? 112 + clearance : split)
                 let gap = compact ? 0 : max(0, end - split)
@@ -1194,40 +1297,17 @@ private struct RemotePanel: View {
                     .scrollBounceBehavior(.basedOnSize)
                     .frame(width: width, height: height)
                 }
-            } else if !showGuide && (tv.busy || tv.searching) {
-                let height = max(0, (fold != nil && !across ? split : size.height) - clearance)
-                ScrollView {
-                    connecting
-                        .frame(maxWidth: .infinity, minHeight: height)
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(width: fold != nil && across ? max(0, split) : size.width, height: height)
-                .padding(.top, clearance)
-            } else {
-                VStack(spacing: 6) {
-                    header
-                    if showGuide {
-                        GuidePanel(guide: guide, tv: tv, send: send) { showGuide = false }
-                    } else {
-                        ScrollView {
-                            Text(tv.message)
-                                .font(.callout)
-                                .foregroundStyle(tv.failed ? Color.orange : .secondary)
-                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
-                                .accessibilityIdentifier("remote.status")
-                            connection
-                        }
-                        .scrollDismissesKeyboard(.interactively)
-                    }
-                }
-                .padding(14)
-                .padding(.top, clearance)
-                .frame(maxWidth: 440)
-                .frame(maxWidth: .infinity)
             }
         }
         .background(Color(red: 0.045, green: 0.08, blue: 0.13).ignoresSafeArea())
-        .tint(tv.connected ? .white : .mint)
+        .tint(.white)
+        .sheet(isPresented: $showConnection) { connectionSettings }
+        .onChange(of: tv.searching) { wasSearching, searching in
+            if wasSearching && !searching && phase == .active && !tv.busy && !tv.connected &&
+                (tv.history.isEmpty || !tv.candidates.isEmpty) {
+                showConnection = true
+            }
+        }
         .sheet(isPresented: $showTools) {
             VStack {
                 HStack {
@@ -1274,7 +1354,10 @@ private struct RemotePanel: View {
             showPower = false
             showTools = false
             showVolume = false
-            showGuide = false
+            if tv.connected { showConnection = false }
+        }
+        .onChange(of: tv.needsApproval) { _, needsApproval in
+            if needsApproval { showConnection = true }
         }
         .onChange(of: tv.message) { _, message in
             if !tv.busy || !tv.fingerprint.isEmpty {
@@ -1296,23 +1379,20 @@ private struct RemotePanel: View {
                 .background(.white.opacity(tv.connected ? 0.095 : 0), in: RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(.plain)
-        .disabled(tv.busy)
         .accessibilityHint("EPG.pwから東京の番組表を取得します")
     }
 
     private var header: some View {
         HStack {
             VStack(alignment: .leading, spacing: 6) {
-                if tv.connected {
-                    Text(tv.message == "接続しました" ? "Tvia" : tv.message)
-                        .font(.caption).lineLimit(2).minimumScaleFactor(0.8)
-                        .foregroundStyle(tv.failed ? Color.orange : .secondary)
-                        .accessibilityIdentifier("remote.status")
-                } else {
-                    Label("Tvia", systemImage: "tv").font(.title2.bold())
-                }
+                Text((tv.connected && tv.message != "接続しました") || tv.failed || tv.searching ? tv.message : "Tvia")
+                    .font(.caption).lineLimit(2).minimumScaleFactor(0.8)
+                    .foregroundStyle(tv.failed ? Color.orange : .secondary)
+                    .accessibilityIdentifier("remote.status")
                 HStack {
-                    if tv.busy && !tv.connected { ProgressView().controlSize(.small).accessibilityHidden(true) }
+                    if (tv.busy || tv.searching) && !tv.connected {
+                        ProgressView().controlSize(.small).accessibilityHidden(true)
+                    }
                     Text(state).font(.subheadline.bold())
                 }
                 .foregroundStyle(tv.connected ? Color.white : .secondary)
@@ -1322,7 +1402,19 @@ private struct RemotePanel: View {
                 key(.input, "rectangle.on.rectangle").frame(width: 44)
                 key(.quickSettings, "gearshape").frame(width: 44)
             } else {
-                guideButton
+                if tv.busy || tv.searching {
+                    Button("中止") { tv.stopManually() }.frame(minHeight: 44)
+                } else if !tv.history.isEmpty {
+                    Button("再接続") {
+                        if let last = tv.history.first {
+                            tv.host = last
+                            tv.submit(.connect, quick: true)
+                        }
+                    }.frame(minHeight: 44)
+                }
+                Button("接続設定") { showConnection = true }
+                    .frame(minHeight: 44)
+                    .tint(.mint)
             }
             if tv.connected {
                 Menu {
@@ -1334,7 +1426,9 @@ private struct RemotePanel: View {
                     }
                     .disabled(tv.busy)
                     if !tv.httpsNote.isEmpty { Text(tv.httpsNote) }
-                    if !tv.httpsActive {
+                    if tv.restoringHTTPS {
+                        Text("HTTPSを確認中…")
+                    } else if !tv.httpsActive {
                         if tv.httpsSaved {
                             Button("HTTPSに再接続（PIN不要）") { tv.reconnectHTTPS() }
                                 .disabled(tv.busy)
@@ -1344,12 +1438,12 @@ private struct RemotePanel: View {
                             tv.registerHTTPS()
                         }.disabled(tv.busy)
                     }
-                    if !tv.httpsActive && !tv.httpsNote.isEmpty {
+                    if !tv.restoringHTTPS && !tv.httpsActive && !tv.httpsNote.isEmpty {
                         Button("リモコンサービスを起動（テレビ復帰あり）") {
                             tv.startHTTPSService()
                         }.disabled(tv.busy)
                     }
-                    if tv.httpsSaved {
+                    if tv.httpsSaved && !tv.restoringHTTPS {
                         Button("HTTPS登録を解除", role: .destructive) { tv.forgetHTTPS() }
                             .disabled(tv.busy)
                     }
@@ -1383,11 +1477,6 @@ private struct RemotePanel: View {
                 } message: {
                     Text("スリープにするとテレビとの接続が切れる場合があります。")
                 }
-            } else if tv.busy {
-                Button("中止", role: .destructive) { tv.stopManually() }
-                    .frame(minHeight: 44)
-                    .buttonStyle(.bordered)
-                    .tint(.red)
             }
         }
     }
@@ -1409,7 +1498,7 @@ private struct RemotePanel: View {
         VStack(alignment: .leading, spacing: 16) {
             if !tv.busy {
                 Toggle("自動接続", isOn: $tv.automatic)
-                Text("起動・復帰時にFire TVを検索します。未検出で、手動接続した履歴がある場合は前回のIPを使います。信頼できるネットワークでのみ有効にしてください。")
+                Text("起動・復帰時は前回のテレビに直接接続します。初回や接続できないときに検索します。信頼できるネットワークでのみ有効にしてください。")
                     .font(.footnote).foregroundStyle(.secondary)
                 Button {
                     if tv.searching { tv.stopSearch() } else { tv.discover(auto: false) }
@@ -1644,7 +1733,7 @@ private struct RemotePanel: View {
                 .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(.plain)
-        .disabled(tv.busy)
+        .disabled(!tv.connected || tv.busy)
     }
 
     private func fixedKeys(padWidth: CGFloat, reduced: Bool) -> some View {
@@ -1659,7 +1748,7 @@ private struct RemotePanel: View {
                                 .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
                         }
                         .buttonStyle(.plain)
-                        .disabled(tv.busy)
+                        .disabled(!tv.connected || tv.busy)
                         .accessibilityLabel("音量を\(shortcut)に設定")
                     }
                 }

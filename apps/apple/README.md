@@ -16,9 +16,17 @@ open apps/apple/FireTV.xcodeproj
 - SwiftADBは試験用に 1044bec に固定。初回はSwiftPMが依存関係を取得する。CLIのビルドには不要。
 - 実機ではXcodeのApple Accountsに登録した開発チームを使用する。apps/apple/Local.xcconfig に DEVELOPMENT_TEAM = 自分のチームID を記載し、必要なら PRODUCT_BUNDLE_IDENTIFIER も設定する。このファイルはGit管理外。プロジェクトの署名画面を直接変更した場合は識別子をコミットしない。
 - Macではスキーム「FireTV」、実行先「My Mac」を選び、⌘Rで起動する。起動時にテレビへの接続が始まるため、開発中は実機利用の範囲を先に確認する。ビルドだけなら⌘B。「自己診断」の7項目は合成データを使用する。
-- macOS・iOS・iPadOSでは自動接続が初期状態で有効。信頼できるLANでローカルネットワークへのアクセスを許可する。Bonjourで前回のテレビを優先し、候補を絞れない場合は一覧から選ぶ。未検出時は手動接続で確認済みの直近のIPを利用できる。手入力はプライベートIPv4、ADBポートは5555。操作対象はTV-55Z95Aのモデル応答 AFTTOR001 に限定する。
+- macOS・iOS・iPadOSでは自動接続が初期状態で有効。信頼できるLANでローカルネットワークへのアクセスを許可する。起動・復帰時の接続方法は下記を参照。手入力はプライベートIPv4、ADBポートは5555。操作対象はTV-55Z95Aのモデル応答 AFTTOR001 に限定する。
 - ADB鍵は端末ごとにキーチェーンに保存する。初回は自分のテレビとアプリの指紋が一致することを確認し、継続利用する場合はテレビで「常に許可」を選ぶ。MacとiPhoneは別々に承認する。未接続時に「自動接続」をオフにできる。「接続鍵と履歴を削除」はテレビ側の許可リストには影響しない。
 - 自動試験は実機使用許可がある場合だけ使用する。起動時に FIRETV_HOST に対象IP、FIRETV_TEST に navigation を同時に渡すと接続後にホーム→右→左を実行する。ホームが前面でなければ後続を中止する。端末情報や起動引数は共有スキームに保存しない。
+
+## 起動と再接続
+
+- 起動直後からリモコンを表示する。ADBで対象機種を確認するまでテレビ操作は無効で、接続前の入力は保存しない。接続後はすぐにADBで操作できる。保存済みHTTPSの確認・復旧は並行して進み、成功後の対応操作からHTTPSに切り替わる。前面アプリは「…」から更新できる。
+- 起動時はローカル起動設定の FIRETV_HOST を優先し、指定がなければ直近に機種を確認したIPだけに直接接続する。復帰時は利用可能なADB接続を再利用する。手動で中止・切断した場合は同じセッションの復帰時に接続しない。
+- 前回IPへの自動接続と「再接続」はADB認証を2秒、通信開始から機種確認までを合計3秒で打ち切る。初回と、前回IPへの通信に失敗した場合にBonjourで最大3秒検索する。失敗したIPを自動で再試行しない。IPが変わったときは保存したBonjourの識別情報と一致する候補が一つだけなら接続する。候補を特定できない場合は「接続設定」で選ぶ。
+- 「接続設定」から検索、履歴選択、IP入力、自動接続の変更ができる。再認証が必要な場合はここから手動で接続し、テレビと指紋を照合する。手動接続と初回認証には最大180秒を確保する。
+- ローカルで TVIA_TIMING=1 を指定すると、ADB接続処理開始から機種確認までの時間と、そこからHTTPS確認完了までの時間を個別に標準出力に出す。アプリ起動から初回描画までの時間は含まない。
 
 ## HTTPSリモコン
 
@@ -66,6 +74,20 @@ iPhoneの検証ビルドでもSwiftUIでPINを入力して登録した。初回�
 mkdir -p build
 xcrun swiftc -swift-version 6 App/{ProgramGuide,RemoteAction,HTTPSRemote}.swift Tests/HTTPSRemoteTests.swift -o build/HTTPSRemoteTests
 build/HTTPSRemoteTests
+```
+
+## 起動と接続の合成テスト
+
+XCFramework生成後、リポジトリのルートから実行する。専用の一時的な設定と模擬したBonjour、ADB、HTTPSを使い、実機の鍵や接続先は使わない。自己診断7項目も実行する。
+
+```sh
+unset FIRETV_TARGET FIRETV_HOST FIRETV_TEST TVIA_TIMING
+export FIRETV_ADB=/usr/bin/false
+cd apps/apple
+xcodebuild -project FireTV.xcodeproj -scheme FireTV -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath build/DD CODE_SIGNING_ALLOWED=NO build
+d=build/DD/Build/Products/Debug
+xcrun swiftc -swift-version 6 -D CONNECTION_TESTS -I "$d" -I "$d/include" -L "$d" -lFireTVCore -framework SystemConfiguration -lresolv "$d"/*.o App/*.swift Tests/ConnectionTests.swift -o build/ConnectionTests
+build/ConnectionTests
 ```
 
 ## 構成
