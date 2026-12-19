@@ -14,9 +14,24 @@ Apple Silicon Macでリポジトリのルートから同じ検証を実行する
 ./scripts/check-apple.sh
 ```
 
-XCFrameworkを再生成し、macOSとiOS Simulator向けに署名なしでビルドする。アプリは起動しない。macOS上でConnectionTests（自己診断7項目を含む）、GuideTimeTests、HTTPSRemoteTests、RemoteActionTests、VIERATunerTestsを合成データで実行する。実機、署名用チーム、テレビの認証情報は不要。
+XCFrameworkを再生成し、macOSとiOS Simulator向けのDebugビルドと、配布時と同じ `FireTV` スキームのiOS Releaseアーカイブを署名なしで作成する。アプリは起動しない。macOS上でConnectionTests（自己診断7項目を含む）、GuideTimeTests、HTTPSRemoteTests、RemoteActionTests、VIERATunerTestsを合成データで実行する。実機、署名用チーム、テレビの認証情報は不要。
 
 新しいテストは `Tests/*Tests.swift` に置き、スクリプトの `case` にコンパイル手順を追加する。未登録のテストがあればCIは失敗する。
+
+## TestFlight内部テスト用の手動配布（iOS）
+
+1. 対象の変更がmainに入り、Go CIとApple CIが成功したことを確認する。PRのApple CIでは配布用の秘密情報を使わず、アップロードもしない。
+2. GitHubの **Actions → TestFlight → Run workflow** でブランチに `main` を選び、対象コミットを確認して実行する。ほかのブランチやタグでは配布ジョブをスキップする。同時に配布できるのは1件だけなので、実行中は追加で起動しない。
+3. 完了後、App Store ConnectのTvia（`com.nhosoya.tvia`）で処理状況と内部テストグループへの割り当てを確認する。輸出コンプライアンスの質問にはアプリの暗号化の利用実態に沿って回答する。免除は自動設定しない。
+
+[配布ワークフロー](../../.github/workflows/testflight.yml) は手動署名したiOS Releaseを内部テスト専用でアップロードする。外部テストやApp Store審査への提出は行わない。ビルド番号は「実行番号.試行番号」（例 `12.1`、再実行で `12.2`）。アップロード中に失敗した場合は受理済みか確認する。後続の実行でより大きな番号が使われていたら、古い実行の再試行は避け、mainから新規に実行する。
+
+GitHub Environment `testflight` の変数 `APPLE_TEAM_ID` と次のSecretsを使う。Environmentの配布可能ブランチもmainに限定することを推奨する。
+
+- 署名用の `APPLE_CERTIFICATE_BASE64`（秘密鍵を含むApple DistributionのP12）、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_PROFILE_BASE64`（同じチーム・証明書・バンドルID用のApp Store Connectプロファイル）。
+- アップロード用の `ASC_API_KEY_BASE64`（p8）、`ASC_KEY_ID`、`ASC_ISSUER_ID`。
+
+OpenSSL 4で作成したP12はランナー上でmacOSが読み込める形式に一時変換する。署名情報、アーカイブ、配布ログは公開しない。失敗時も秘密値や生ログをPRやIssueに貼らない。
 
 ## ビルド
 

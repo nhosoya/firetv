@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths: &apple-paths
       - '.github/workflows/apple.yml'
+      - '.github/workflows/testflight.yml'
       - '.github/workflows/actions.lock'
       - 'apps/apple/**'
       - 'bridge/apple/**'
@@ -25,7 +26,7 @@ concurrency:
 
 jobs:
   apple:
-    name: Unsigned builds and Swift tests
+    name: Unsigned builds, iOS archive and Swift tests
     runs-on: macos-26
     timeout-minutes: 30
     env:

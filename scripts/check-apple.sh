@@ -19,6 +19,10 @@ for platform in macOS 'iOS Simulator'; do
         CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= build
 done
 
+echo "Archiving iOS Release without signing"
+./scripts/archive-ios.sh "$apple/build/Tvia.xcarchive" \
+    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM=
+
 cd "$apple"
 products=build/DerivedData/Build/Products/Debug
 core=Frameworks/FireTVCore.xcframework/macos-arm64
