@@ -1,14 +1,46 @@
 name: TestFlight
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  upload:
+  go:
     if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+
+  changes:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        if: github.event_name == 'push'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: bash scripts/testflight-changes.sh "$BEFORE" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+
+  apple:
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.changed == 'true'
+    uses: ./.github/workflows/apple.yml
+
+  upload:
+    needs: [go, apple]
+    if: >-
+      github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
+      needs.go.result == 'success' && needs.apple.result == 'success'
     environment: testflight
     concurrency:
       group: testflight-ios
@@ -20,30 +52,44 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
+      - name: Check for newer app changes after acquiring the upload slot
+        id: newer
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          bash scripts/testflight-changes.sh "$GITHUB_SHA" origin/main >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v7.1.0
+        if: steps.newer.outputs.changed == 'false'
         with:
           go-version-file: go.mod
           cache: false
       - run: ./scripts/build-apple-core.sh
+        if: steps.newer.outputs.changed == 'false'
       - name: Install signing identity and profile
         id: signing
+        if: steps.newer.outputs.changed == 'false'
         env:
           APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_PROFILE_BASE64: ${{ secrets.APPLE_PROFILE_BASE64 }}
         run: ./scripts/testflight.sh prepare
       - name: Check profile team
-        if: vars.APPLE_TEAM_ID == '' || steps.signing.outputs.team != vars.APPLE_TEAM_ID
+        if: >-
+          steps.newer.outputs.changed == 'false' &&
+          (vars.APPLE_TEAM_ID == '' || steps.signing.outputs.team != vars.APPLE_TEAM_ID)
         run: exit 1
       - name: Archive iOS Release
+        if: steps.newer.outputs.changed == 'false'
         run: ./scripts/testflight.sh archive
       - name: Upload for internal testing only
+        if: steps.newer.outputs.changed == 'false'
         env:
           ASC_API_KEY_BASE64: ${{ secrets.ASC_API_KEY_BASE64 }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: ./scripts/testflight.sh upload
       - name: Remove signing files and archive
-        if: always()
+        if: always() && steps.newer.outputs.changed == 'false'
         run: ./scripts/testflight.sh cleanup

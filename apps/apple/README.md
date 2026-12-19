@@ -18,13 +18,23 @@ XCFrameworkを再生成し、macOSとiOS Simulator向けのDebugビルドと、�
 
 新しいテストは `Tests/*Tests.swift` に置き、スクリプトの `case` にコンパイル手順を追加する。未登録のテストがあればCIは失敗する。
 
-## TestFlight内部テスト用の手動配布（iOS）
+## TestFlight内部テストへの配布（iOS）
 
-1. 対象の変更がmainに入り、Go CIとApple CIが成功したことを確認する。PRのApple CIでは配布用の秘密情報を使わず、アップロードもしない。
-2. GitHubの **Actions → TestFlight → Run workflow** でブランチに `main` を選び、対象コミットを確認して実行する。ほかのブランチやタグでは配布ジョブをスキップする。同時に配布できるのは1件だけなので、実行中は追加で起動しない。
-3. 完了後、App Store ConnectのTvia（`com.nhosoya.tvia`）で処理状況と内部テストグループへの割り当てを確認する。輸出コンプライアンスの質問にはアプリの暗号化の利用実態に沿って回答する。免除は自動設定しない。
+[配布ワークフロー](../../.github/workflows/testflight.yml) は、mainへのpush前後でアプリ本体・Xcode設定・Swift依存、Goブリッジ・共有コア・Goモジュール、ビルド・署名・アップロード用スクリプトに[差分](../../scripts/testflight-changes.sh)がある場合に自動配布する。PR、タグ、他ブランチ、文書・CLI・テストだけの変更では自動配布しない。
 
-[配布ワークフロー](../../.github/workflows/testflight.yml) は手動署名したiOS Releaseを内部テスト専用でアップロードする。外部テストやApp Store審査への提出は行わない。ビルド番号は「実行番号.試行番号」（例 `12.1`、再実行で `12.2`）。アップロード中に失敗した場合は受理済みか確認する。後続の実行でより大きな番号が使われていたら、古い実行の再試行は避け、mainから新規に実行する。
+同じ実行の同じSHAでGo CI（Linux・macOS）とApple CIがすべて成功したら、配布枠を取得してmain先端と再比較する。新しい配布対象の変更があれば署名をスキップする。文書などの差分だけなら、検証済みの元のSHAを手動署名し、iOS Releaseを内部テスト専用でアップロードする。外部テストやApp Store審査への提出は行わない。自動・手動共通で同時に1件だけ実行し、実行中の配布を後続のpushで中断しない。ビルド番号は枠の取得後にUTC時刻から採番する（2026年初からの10秒単位の通算値を下から2桁ずつ区切り、先頭の数に2を加える）。
+
+### 手動復旧
+
+1. Actionsで失敗箇所と後続の配布状況を調べる。アップロード開始後ならApp Store ConnectのTvia（`com.nhosoya.tvia`）で受理済みか確認する。処理中・受理済みの場合は重ねて送信しない。
+2. 原因を解消し、配布待ち・実行中のジョブがないこととmainの内容を確認する。**Actions → TestFlight → Run workflow** で `main` を選んで新規実行する。変更の種類を問わず両CIから実行する。古い実行の再試行ではアップロードしない。
+3. App Store Connectで処理状況と内部テストグループへの割り当てを確認する。
+
+### 輸出コンプライアンス
+
+初回の1.0（1.1）は「② 標準暗号・フランス配信なし」で申告し、Apple APIで `usesNonExemptEncryption=false` を確認済み。この条件に基づき[Info.plistの入力](App/Bonjour.plist)に `ITSAppUsesNonExemptEncryption` を真偽値の `false` として明記し、Apple CIでiOS Releaseアーカイブ内の生成済みInfo.plistの型と値を検証する。暗号化の利用方法、依存ライブラリ、配布先（フランスを含む）を変更するときは、mainへのマージ前に申告内容とこの設定を再評価する。
+
+### 署名設定
 
 GitHub Environment `testflight` の変数 `APPLE_TEAM_ID` と次のSecretsを使う。Environmentの配布可能ブランチもmainに限定することを推奨する。
 

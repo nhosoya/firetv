@@ -71,10 +71,18 @@ archive)
     phase="iOS Release archive"
     team=$(plutil -extract TeamIdentifier.0 raw "$dir/profile.plist")
     uuid=$(cat "$dir/uuid")
+    # Allocate under testflight-ios after CI, independent of workflow start order.
+    # Ten-second slots since 2026-01-01 UTC, split into CFBundleVersion's 4.2.2 digits.
+    slot=$(( ($(date +%s) - 1767225600) / 10 ))
+    (( slot >= 0 && slot < 99980000 )) || exit 1
+    build="$((2 + slot / 10000)).$((slot / 100 % 100)).$((slot % 100))"
     ./scripts/archive-ios.sh "$archive" CODE_SIGN_STYLE=Manual \
         DEVELOPMENT_TEAM="$team" CODE_SIGN_IDENTITY="Apple Distribution" \
         PROVISIONING_PROFILE_SPECIFIER="$uuid" \
-        CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+        CURRENT_PROJECT_VERSION="$build"
+
+    # Never release the upload slot within the same numbering interval.
+    (( $(date +%s) >= 1767225600 + (slot + 1) * 10 )) || sleep 10
 
     phase="Export options generation"
     cat > "$dir/ExportOptions.plist" <<PLIST
